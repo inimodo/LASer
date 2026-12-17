@@ -1,8 +1,12 @@
 """Write named LOD0 objects incrementally. Only metadata grows with scene size."""
 import io
 import json
+import os
+from pathlib import Path
 import shutil
 import struct
+import subprocess
+
 import numpy as np
 
 from campus_core import obj_export, obj_geometry
@@ -12,6 +16,8 @@ from campus_core import obj_export, obj_geometry
 MODES = {
     'scene-glb': (('glb',), ()),
     'scene-obj': (('obj',), ()),
+    'scene-blend': (('blend',), ()),
+    'scene-unity': (('unity',), ()),
     'tiles-glb': ((), ('glb',)),
     'tiles-obj': ((), ('obj',)),
     'tiles': ((), ('glb', 'obj')),
@@ -91,22 +97,34 @@ class SceneExporter:
         self.out, self.spool = out, spool
         self.scenes, self.tiles = MODES[mode]
         self.offset = 0
+        self.glb = None
 
     def __enter__(self):
+        if 'unity' in self.scenes:
+            from unity_export import UnityScene
+            self.unity = UnityScene(self.spool / 'Unity')
+        if 'blend' in self.scenes:
+            self.blender = shutil.which(os.getenv('LASER_BLENDER') or 'blender')
+            if not self.blender:
+                raise RuntimeError('Install Blender 4.x in the worker environment and add blender '
+                                   'to PATH or set LASER_BLENDER to its executable.')
         if 'obj' in self.scenes:
             (self.spool / 'scene.obj').write_text('mtllib scene.mtl\n', encoding='utf-8')
-        if 'glb' in self.scenes:
+        if 'glb' in self.scenes or 'blend' in self.scenes:
             self.glb = Glb((self.spool / 'scene.bin').open('w+b'))
         return self
 
     def __exit__(self, *exc):
-        if 'glb' in self.scenes:
+        if self.glb is not None:
             self.glb.binary.close()
 
     def add(self, base, verts, faces, uv, image, *, lod=False):
         # Lower detail variants stay separate so they never overlap LOD0.
         scenes = () if lod else self.scenes
-        tiles = self.tiles or (self.scenes if lod else ())
+        tiles = self.tiles
+        if lod and not tiles:
+            # Native scenes contain only LOD0. Keep optional variants portable.
+            tiles = ('obj',) if 'obj' in self.scenes else ('glb',)
         name = base.name
         files = {}
         buf = io.BytesIO()
@@ -123,7 +141,9 @@ class SceneExporter:
                 obj.write(f'o {name}\nusemtl {name}\n')
                 obj_geometry(obj, verts, faces, uv, self.offset)
             self.offset += len(verts)
-        if 'glb' in scenes:
+        if 'unity' in scenes:
+            self.unity.add(name, verts, faces, uv, png)
+        if not lod and self.glb is not None:
             self.glb.add(name, verts, faces, uv, png)
         if 'obj' in tiles:
             obj_export(base.with_suffix('.obj'), verts, faces, uv, texture)
@@ -136,8 +156,16 @@ class SceneExporter:
         return files
 
     def finish(self):
-        if 'glb' in self.scenes:
+        if self.glb is not None:
             self.glb.write(self.spool / 'scene.glb')
+        if 'blend' in self.scenes:
+            script = Path(__file__).with_name('blender_export.py')
+            subprocess.run([self.blender, '--background', '--factory-startup', '--disable-autoexec',
+                            '--python-exit-code', '1', '--python', str(script), '--',
+                            str(self.spool / 'scene.glb'), str(self.spool / 'scene.blend')], check=True)
+        if 'unity' in self.scenes:
+            (self.spool / 'Unity').replace(self.out / 'Unity')
+            return {'unity': 'Unity/scene.unity'}
         if 'obj' in self.scenes:
             (self.spool / 'scene.mtl').replace(self.out / 'scene.mtl')
         for fmt in self.scenes:

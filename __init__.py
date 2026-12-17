@@ -3,7 +3,7 @@ from pathlib import Path
 import json, os, subprocess, uuid
 
 ROOT=Path(__file__).resolve().parent
-OUTPUT_MODES = ['scene-glb', 'scene-obj', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
+OUTPUT_MODES = ['scene-glb', 'scene-obj', 'scene-blend', 'scene-unity', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
 
 
 def _wsl_prefix(distro):
@@ -105,7 +105,7 @@ class CampusRebuild:
         if result.get('status')!='complete': raise RuntimeError(f'Worker did not complete: {manifest}')
         print(f'[CampusRebuild] Finished {len(result["assets"])} assets: {out}',flush=True)
         scenes = result['scenes']
-        primary = scenes.get('glb') or scenes.get('obj')
+        primary = scenes.get('glb') or next(iter(scenes.values()), '')
         scene_path = str(out / primary) if primary else ''
         if primary and not (out / primary).is_file():
             raise RuntimeError(f'Missing scene file: {scene_path}')

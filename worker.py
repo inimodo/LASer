@@ -303,6 +303,10 @@ def main(args):
             if not meshed:
                 raise RuntimeError('No mesh assets produced. Check manifest warnings and scan parameters.')
             manifest['scenes'] = exporter.finish()
+            if 'unity' in manifest['scenes']:
+                manifest['unity_from_local_xyz'] = ['x', 'z', 'y']
+            if 'blend' in manifest['scenes']:
+                manifest['blend_from_local_xyz'] = ['x', 'y', 'z']
             for scene in manifest['scenes'].values():
                 log(f'Scene: {out / scene}')
         manifest['status']='complete'; save(); log(f'Finished: {len(manifest["assets"])} assets in {out}')
@@ -316,7 +320,7 @@ def parse():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--scan',required=True); p.add_argument('--output',help='Empty directory (default: output/run_<id>)'); p.add_argument('--photos',default='')
     p.add_argument('--output-mode', choices=list(MODES), default='scene-glb',
-                   help='Combined scene (default: scene-glb), separate tiles, or all exports')
+                   help='GLB (default), OBJ, Blender, Unity, separate tiles, or all GLB/OBJ outputs')
     p.add_argument('--orthophoto',default=''); p.add_argument('--lidar-crs',default='')
     p.add_argument('--method',choices=['NKSR','Poisson'],default='NKSR'); p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
     p.add_argument('--segmentation',choices=['LAS classification','RandLA-Net','none'],default='LAS classification')

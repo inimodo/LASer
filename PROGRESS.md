@@ -4,6 +4,8 @@
 
 ## Implemented
 
+- Added `scene-blend` via background Blender and `scene-unity` with a Unity scene, serialized meshes, Built-in materials, PNGs and metadata. The existing `all` mode retains its GLB/OBJ behavior.
+- Added the LASer logo and condensed the README. Extended instructions live in [the guide](docs/guide.md).
 - Added the compact LASerScene ComfyUI node and matching UI/API examples. Kept CampusRebuild for advanced settings, orthophotos and registered photographs.
 - Full-scan GLB with embedded textures is the new starting point. OBJ with MTL/PNG, individual assets and combined exports are selectable. Combined scenes stream named LOD0 objects to disk; optional lower-detail files stay separate.
 - The worker streams LAS/LAZ, uses a shared local origin and records transforms, selected tiles, output files, vegetation and coverage in the manifest.
@@ -11,7 +13,8 @@
 
 ## Verified locally
 
-- All 15 automated tests passed with no skips. Coverage includes all six modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
+- Both native exports ran on synthetic terrain and building data. Blender 4.3.2 reopened the packed file with two meshes, 19,998 triangles and two 512 px textures. UnityParser read both GameObjects and their mesh and material documents. Unity Editor import remains unverified.
+- All 18 automated tests passed with no skips. Coverage includes all eight modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
 - Python compilation, worker dependency checks and both setup scripts' shell syntax passed. Terrain-only scans skip initialization of the optional neural mesher. The manifest identifies the reconstruction used per object.
 - Isolated Linux Python 3.12 worker imports passed. A 67,584-point synthetic RGB LAS produced textured terrain and building meshes with CPU Poisson and terrain triangulation. Both scene formats reopened with matching bounds. Khronos validation found zero errors or warnings across seven GLBs including LODs.
 
@@ -19,5 +22,5 @@
 
 - Verify Windows/WSL2, ComfyUI frontend, RTX 5080 NKSR and optional RandLA-Net with the isolated installers.
 - Run a representative 30 m real crop and check CRS, GeoTIFF and camera alignment, facade coverage and mesh quality. Then benchmark a full scan for RAM, VRAM and disk use.
-- Test Blender, Unity and Unreal import, scale, materials and LOD assignment. Check tile seams and objects spanning tiles. Architectural refinement and seam welding are pending.
+- Test Unity and Unreal import, scale, materials and LOD assignment. Check tile seams and objects spanning tiles. Architectural refinement and seam welding are pending.
 - Aerial imagery cannot recover vertical facades. Uncovered surfaces use LAS RGB or neutral gray. Vegetation instances are placement metadata only.

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import shutil
 import tempfile
 import types
 import unittest
@@ -41,7 +42,8 @@ class TestScenes(unittest.TestCase):
         }
         expected['tiles'] = expected['tiles-obj'] | expected['tiles-glb']
         expected['all'] = set.union(*expected.values())
-        for mode in MODES:
+        self.assertEqual(set(MODES), set(expected) | {'scene-blend', 'scene-unity'})
+        for mode in expected:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 self.out = Path(td)
                 with SceneExporter(self.out, self.spool, mode) as exporter:
@@ -50,6 +52,76 @@ class TestScenes(unittest.TestCase):
                 self.assertEqual({p.name for p in self.out.iterdir()}, expected[mode])
                 self.assertEqual(set(files.values()) | set(scenes.values()),
                                  {p for p in expected[mode] if not p.endswith('.mtl')})
+
+    def test_unity_scene(self):
+        import re
+        with SceneExporter(self.out, self.spool, 'scene-unity') as exporter:
+            self.add(exporter, 'terrain')
+            self.add(exporter, 'house', 70)
+            self.add(exporter, 'house_LOD1', 70, lod=True)
+            scenes = exporter.finish()
+        scene = self.out / scenes['unity']
+        self.assertEqual(scene.name, 'scene.unity')
+        text = scene.read_text()
+        self.assertNotIn('LOD1', text)
+        self.assertTrue((self.out / 'house_LOD1.glb').is_file())
+        objects = text.split('--- !u!1 &')[1:]
+        self.assertEqual(len(objects), 2)
+        guids = set()
+        for obj, (name, x) in zip(objects, [('terrain', 0), ('house', 70)]):
+            self.assertIn(f'm_Name: {name}\n', obj)
+            base = scene.parent / 'Data' / name
+            mesh = base.with_suffix('.asset').read_text()
+            mat = base.with_suffix('.mat').read_text()
+            for suffix, parent in [('.asset', obj), ('.mat', obj), ('.png', mat)]:
+                meta = base.with_suffix(suffix + '.meta').read_text()
+                guid = re.search(r'guid: ([0-9a-f]{32})', meta)[1]
+                self.assertNotIn(guid, guids)
+                guids.add(guid)
+                self.assertIn(f'guid: {guid}', parent)
+            with Image.open(base.with_suffix('.png')) as image:
+                self.assertEqual(image.getpixel((0, 0)), (x, 90, 100))
+            data = bytes.fromhex(re.search(r'_typelessdata: (\w+)', mesh)[1])
+            v = np.frombuffer(data, dtype='<f4').reshape(-1, 8)
+            np.testing.assert_allclose(v[:, :3], [[x, 4, 2], [x+1, 4, 2], [x, 5, 3]])
+            np.testing.assert_allclose(v[:, 6:], [[0, 0], [1, 0], [0, 1]])
+            np.testing.assert_allclose(v[0, 3:6], [0, 2**-.5, -2**-.5])
+            self.assertIn('m_IndexBuffer: 000002000100', mesh)
+
+    def test_blender_missing(self):
+        with patch('scene_export.shutil.which', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, 'LASER_BLENDER'):
+                with SceneExporter(self.out, self.spool, 'scene-blend'):
+                    self.fail('Should fail before processing the scan')
+
+    @unittest.skipUnless(shutil.which(os.getenv('LASER_BLENDER') or 'blender'), 'needs Blender')
+    def test_blender_reopen(self):
+        import subprocess
+        with SceneExporter(self.out, self.spool, 'scene-blend') as exporter:
+            self.add(exporter, 'terrain')
+            self.add(exporter, 'house', 70)
+            self.add(exporter, 'house_LOD1', 70, lod=True)
+            scenes = exporter.finish()
+        scene = self.out / scenes['blend']
+        self.assertEqual(scene.name, 'scene.blend')
+        self.assertFalse((self.out / 'scene.glb').exists())
+        self.assertTrue((self.out / 'house_LOD1.glb').exists())
+        check = """
+import bpy
+meshes = {obj.name: obj for obj in bpy.context.scene.objects if obj.type == 'MESH'}
+if set(meshes) != {'terrain', 'house'}:
+    raise RuntimeError('Unexpected scene contents')
+for name, x in [('house', 70), ('terrain', 0)]:
+    obj = meshes[name]
+    points = [obj.matrix_world @ v.co for v in obj.data.vertices]
+    if min(v.x for v in points) != x or max(v.z for v in points) != 5:
+        raise RuntimeError('Unexpected mesh placement')
+    images = [n.image for n in obj.active_material.node_tree.nodes if n.type == 'TEX_IMAGE']
+    if not obj.data.uv_layers or not images or not all(i.packed_file for i in images):
+        raise RuntimeError('Missing UV or packed texture')
+"""
+        subprocess.run([exporter.blender, '--background', '--factory-startup', str(scene),
+                        '--python-exit-code', '1', '--python-expr', check], check=True)
 
     def test_glb_limit(self):
         with self.assertRaisesRegex(ValueError, 'tiles-glb'):
