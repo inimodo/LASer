@@ -2,10 +2,10 @@
   "1": {
     "class_type": "CampusRebuild",
     "inputs": {
-      "scan_path": "C:/campus/scan.laz",
+      "scan_path": "C:/campus/scan.las",
       "output_folder": "campus_rebuild",
       "worker_mode": "WSL2",
-      "worker_python": "/home/YOUR_LINUX_USER/campus-env/bin/python",
+      "worker_python": "",
       "wsl_distro": "Ubuntu",
       "method": "NKSR",
       "device": "cuda",
@@ -17,15 +17,16 @@
       "triangle_budget": 40000,
       "max_gap_m": 0.7,
       "texture_size": "1024",
-      "vegetation": "instances",
-      "preview_tiles": 1,
+      "vegetation": "mesh",
+      "preview_tiles": 0,
       "generate_lods": false,
-      "orthophoto_geotiff": "C:/campus/orthophoto.tif",
+      "orthophoto_geotiff": "",
       "lidar_crs_override": "",
       "registered_photo_manifest": "",
       "segmentation_python": "",
       "segmentation_config": "",
-      "segmentation_checkpoint": ""
+      "segmentation_checkpoint": "",
+      "output_mode": "scene-glb"
     }
   }
 }

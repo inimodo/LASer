@@ -1,8 +1,9 @@
 """ComfyUI front end. Heavy dependencies live in a separate worker process."""
 from pathlib import Path
-import json, os, re, subprocess, sys, uuid
+import json, os, subprocess, uuid
 
 ROOT=Path(__file__).resolve().parent
+OUTPUT_MODES = ['scene-glb', 'scene-obj', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
 
 
 def _wsl_prefix(distro):
@@ -20,10 +21,10 @@ class CampusRebuild:
     @classmethod
     def INPUT_TYPES(cls):
         return {'required':{
-            'scan_path':('STRING',{'default':'C:/campus/scan.laz'}),
+            'scan_path':('STRING',{'default':'C:/campus/scan.las'}),
             'output_folder':('STRING',{'default':'campus_rebuild'}),
             'worker_mode':(['WSL2','native'],),
-            'worker_python':('STRING',{'default':'/home/YOUR_LINUX_USER/campus-env/bin/python'}),
+            'worker_python':('STRING',{'default':''}),
             'wsl_distro':('STRING',{'default':'Ubuntu'}),
             'method':(['NKSR','Poisson'],),
             'device':(['cuda','cpu'],),
@@ -35,18 +36,18 @@ class CampusRebuild:
             'triangle_budget':('INT',{'default':40000,'min':1000,'max':1000000,'step':1000}),
             'max_gap_m':('FLOAT',{'default':.7,'min':.05,'max':10,'step':.05}),
             'texture_size':(['1024','512','2048','256','4096'],),
-            'vegetation':(['instances','mesh'],),
-            'preview_tiles':('INT',{'default':1,'min':0,'max':1000}),
+            'vegetation':(['mesh','instances'],),
+            'preview_tiles':('INT',{'default':0,'min':0,'max':1000}),
             'generate_lods':('BOOLEAN',{'default':False}),
-            'orthophoto_geotiff':('STRING',{'default':'C:/campus/orthophoto.tif'}),
+            'orthophoto_geotiff':('STRING',{'default':''}),
             'lidar_crs_override':('STRING',{'default':''}),
             'registered_photo_manifest':('STRING',{'default':''}),
             'segmentation_python':('STRING',{'default':''}),
             'segmentation_config':('STRING',{'default':''}),
             'segmentation_checkpoint':('STRING',{'default':''}),
-        }}
-    RETURN_TYPES=('STRING','STRING')
-    RETURN_NAMES=('manifest_path','output_directory')
+        }, 'optional': {'output_mode': (OUTPUT_MODES,)}}
+    RETURN_TYPES=('STRING','STRING','STRING')
+    RETURN_NAMES=('manifest_path','output_directory','scene_path')
     FUNCTION='run'
     CATEGORY='CampusRebuild'
     OUTPUT_NODE=True
@@ -54,8 +55,10 @@ class CampusRebuild:
     @classmethod
     def IS_CHANGED(cls,**kwargs): return float('NaN')
 
-    def run(self,scan_path,output_folder,worker_mode,worker_python,wsl_distro,method,device,segmentation,tile_size_m,overlap_m,voxel_m,max_points_per_tile,triangle_budget,max_gap_m,texture_size,vegetation,preview_tiles,generate_lods,orthophoto_geotiff,lidar_crs_override,registered_photo_manifest,segmentation_python,segmentation_config,segmentation_checkpoint):
+    def run(self,scan_path,output_folder,worker_mode,worker_python,wsl_distro,method,device,segmentation,tile_size_m,overlap_m,voxel_m,max_points_per_tile,triangle_budget,max_gap_m,texture_size,vegetation,preview_tiles,generate_lods,orthophoto_geotiff,lidar_crs_override,registered_photo_manifest,segmentation_python,segmentation_config,segmentation_checkpoint,output_mode='tiles'):
         import folder_paths
+        if not scan_path.strip():
+            raise ValueError('Provide a LAS/LAZ file or scan directory')
         scan=Path(scan_path).expanduser().resolve()
         if not scan.exists(): raise FileNotFoundError(f'Cannot find scan: {scan}')
         root=Path(output_folder).expanduser()
@@ -66,8 +69,18 @@ class CampusRebuild:
         if wsl and os.name!='nt': raise RuntimeError('WSL2 worker mode is for Windows-hosted ComfyUI. Select native otherwise.')
         def path(v): return _wslpath(v,wsl_distro) if wsl else str(Path(v).expanduser().resolve()) if v else ''
         cmd=_wsl_prefix(wsl_distro) if wsl else []
+        if not worker_python.strip():
+            if wsl:
+                home = subprocess.check_output(cmd + ['printenv', 'HOME'], text=True).strip()
+                worker_python = home + '/campus-env/bin/python'
+            else:
+                exe = 'Scripts/python.exe' if os.name == 'nt' else 'bin/python'
+                worker_python = str(Path.home() / 'campus-env' / exe)
+                if not Path(worker_python).is_file():
+                    raise FileNotFoundError(f'No worker at {worker_python}. Set worker_python to your isolated Python executable.')
         # No shell string interpolation: paths with spaces remain single arguments.
         cmd += [worker_python,path(ROOT/'worker.py'),'--scan',path(scan),'--output',path(out),'--method',method,'--device',device,'--segmentation',segmentation,'--tile-size',str(tile_size_m),'--overlap',str(overlap_m),'--voxel',str(voxel_m),'--max-points',str(max_points_per_tile),'--triangle-budget',str(triangle_budget),'--max-gap',str(max_gap_m),'--texture-size',texture_size,'--vegetation',vegetation,'--preview-tiles',str(preview_tiles)]
+        cmd.extend(['--output-mode', output_mode])
         if generate_lods: cmd.append('--lods')
         if orthophoto_geotiff: cmd.extend(['--orthophoto',path(orthophoto_geotiff)])
         if lidar_crs_override: cmd.extend(['--lidar-crs',lidar_crs_override])
@@ -85,12 +98,46 @@ class CampusRebuild:
             if proc.wait()!=0: raise RuntimeError(f'CampusRebuild worker exited with code {proc.returncode}. See console and partial manifest: {out}')
         finally:
             if proc.poll() is None: proc.terminate(); proc.wait()
+            proc.stdout.close()
         manifest=out/'manifest.json'
         if not manifest.is_file(): raise RuntimeError('Worker returned without manifest')
         result=json.loads(manifest.read_text(encoding='utf-8'))
         if result.get('status')!='complete': raise RuntimeError(f'Worker did not complete: {manifest}')
         print(f'[CampusRebuild] Finished {len(result["assets"])} assets: {out}',flush=True)
-        return {'ui':{'text':[f'Exported {len(result["assets"])} assets to {out}']},'result':(str(manifest),str(out))}
+        scenes = result['scenes']
+        primary = scenes.get('glb') or scenes.get('obj')
+        scene_path = str(out / primary) if primary else ''
+        if primary and not (out / primary).is_file():
+            raise RuntimeError(f'Missing scene file: {scene_path}')
+        return {'ui': {'text': [f'Exported {len(result["assets"])} assets to {scene_path or out}']},
+                'result': (str(manifest), str(out), scene_path)}
 
-NODE_CLASS_MAPPINGS={'CampusRebuild':CampusRebuild}
-NODE_DISPLAY_NAME_MAPPINGS={'CampusRebuild':'CampusRebuild • LAS/LAZ → Meshes'}
+
+class LASerScene(CampusRebuild):
+    """Minimal scan-only workflow using the standard isolated worker."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        fields = CampusRebuild.INPUT_TYPES()['required']
+        return {'required': {
+            'scan_path': fields['scan_path'],
+            'output_mode': (OUTPUT_MODES,),
+            'method': fields['method'],
+            'worker_python': fields['worker_python'],
+        }}
+
+    def run(self, scan_path, output_mode, method, worker_python):
+        fields = CampusRebuild.INPUT_TYPES()['required']
+        options = {name: spec[0][0] if isinstance(spec[0], list) else spec[1]['default']
+                   for name, spec in fields.items()}
+        options.update(scan_path=scan_path, output_mode=output_mode, method=method,
+                       device='cuda' if method == 'NKSR' else 'cpu',
+                       worker_mode='WSL2' if os.name == 'nt' else 'native',
+                       worker_python=worker_python)
+        return super().run(**options)
+
+
+NODE_CLASS_MAPPINGS = {'CampusRebuild': CampusRebuild, 'LASerScene': LASerScene}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    'CampusRebuild': 'CampusRebuild • LAS/LAZ → Meshes (Advanced)',
+    'LASerScene': 'LASer • LAS/LAZ → Scene',
+}

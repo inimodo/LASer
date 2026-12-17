@@ -1,37 +1,23 @@
 # LASer — Progress
 
-**Updated:** 2026-12-18  
-**Status:** Prototype complete; real-data validation and release setup pending.
+**Status** Local scan-to-scene workflow implemented. Target GPU and real-campus validation are pending.
 
-## Completed
+## Implemented
 
-- Created an initial ComfyUI custom node and local reconstruction worker (formerly CampusRebuild).
-- Implemented streaming LAS/LAZ loading, tiled processing, spatial subsampling, shared coordinate origin and manifest export.
-- Implemented LAS classification mapping, optional separate-process RandLA-Net segmentation, connected-component grouping and vegetation placement metadata.
-- Added NKSR neural surface reconstruction and an explicitly selected conventional Poisson fallback.
-- Added mesh simplification, UV baking, CRS-aware orthophoto projection, optional calibrated photo projection, OBJ/GLB export and optional LODs.
-- Created a sample workflow, synthetic LAS generator and regression tests.
-- Selected project name **LASer**, repository `inimodo/LASer`, and MIT license for the project's original code. Upstream models retain their separate licenses.
+- Added the compact LASerScene ComfyUI node and matching UI/API examples. Kept CampusRebuild for advanced settings, orthophotos and registered photographs.
+- Full-scan GLB with embedded textures is the new starting point. OBJ with MTL/PNG, individual assets and combined exports are selectable. Combined scenes stream named LOD0 objects to disk; optional lower-detail files stay separate.
+- The worker streams LAS/LAZ, uses a shared local origin and records transforms, selected tiles, output files, vegetation and coverage in the manifest.
+- LAS classes, optional RandLA-Net segmentation, terrain triangulation, NKSR and explicit Poisson reconstruction are supported. Images are optional.
 
-## Verified
+## Verified locally
 
-- 10 core unit tests passed in the development environment (tile sampling, class mapping, spatial clustering, coordinate alignment/projection, UV rasterization, photo visibility, orthophoto surface filtering and workflow inputs).
-- Python source compiled and original setup shell scripts passed syntax checks.
-- Initial prototype ZIP was validated.
+- All 15 automated tests passed with no skips. Coverage includes all six modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
+- Python compilation, worker dependency checks and both setup scripts' shell syntax passed. Terrain-only scans skip initialization of the optional neural mesher. The manifest identifies the reconstruction used per object.
+- Isolated Linux Python 3.12 worker imports passed. A 67,584-point synthetic RGB LAS produced textured terrain and building meshes with CPU Poisson and terrain triangulation. Both scene formats reopened with matching bounds. Khronos validation found zero errors or warnings across seven GLBs including LODs.
 
-## Not yet verified / limitations
+## Remaining checks and limitations
 
-- End-to-end NKSR execution on RTX 5080, optional RandLA-Net inference and real-campus outputs remain untested.
-- GeoTIFF raster I/O, xatlas/GLB output and engine import require actual integration tests.
-- Aerial imagery cannot recover accurate vertical facades. Uncovered surfaces use LAS RGB or neutral gray.
-- Building parts crossing tile boundaries may need grouping; architectural refinement and seam welding are not yet implemented.
-- Simplified installer and rebranding were started locally but have not been validated or published. No files have been pushed to the GitHub repository.
-
-## Next steps
-
-1. Finalize and test the isolated Windows/WSL2 installer; add a concise README.
-2. Run the synthetic test and a 30 m representative campus crop on the target GPU.
-3. Validate orthophoto alignment, inspect geometry and textures, then benchmark tile size, voxel resolution, GPU/CPU RAM and output performance.
-4. Verify engine import and LODs; fix discovered defects before publishing a stable release.
-
-**Maintenance rule:** Replace outdated status and test results after each change. Keep this document within two pages; use Git history for older details.
+- Verify Windows/WSL2, ComfyUI frontend, RTX 5080 NKSR and optional RandLA-Net with the isolated installers.
+- Run a representative 30 m real crop and check CRS, GeoTIFF and camera alignment, facade coverage and mesh quality. Then benchmark a full scan for RAM, VRAM and disk use.
+- Test Blender, Unity and Unreal import, scale, materials and LOD assignment. Check tile seams and objects spanning tiles. Architectural refinement and seam welding are pending.
+- Aerial imagery cannot recover vertical facades. Uncovered surfaces use LAS RGB or neutral gray. Vegetation instances are placement metadata only.

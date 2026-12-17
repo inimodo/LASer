@@ -11,7 +11,7 @@
       ],
       "size": [
         470,
-        710
+        750
       ],
       "flags": {},
       "order": 0,
@@ -29,16 +29,22 @@
           "type": "STRING",
           "links": null,
           "slot_index": 1
+        },
+        {
+          "name": "scene_path",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 2
         }
       ],
       "properties": {
         "Node name for S&R": "CampusRebuild"
       },
       "widgets_values": [
-        "C:/campus/scan.laz",
+        "C:/campus/scan.las",
         "campus_rebuild",
         "WSL2",
-        "/home/YOUR_LINUX_USER/campus-env/bin/python",
+        "",
         "Ubuntu",
         "NKSR",
         "cuda",
@@ -50,15 +56,16 @@
         40000,
         0.7,
         "1024",
-        "instances",
-        1,
+        "mesh",
+        0,
         false,
-        "C:/campus/orthophoto.tif",
         "",
         "",
         "",
         "",
-        ""
+        "",
+        "",
+        "scene-glb"
       ]
     }
   ],

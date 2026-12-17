@@ -1,6 +1,40 @@
-# CampusRebuild for ComfyUI — v0.1
+# LASer for ComfyUI
 
-Local LAS/LAZ → separate, optimized 3D assets, tailored to Windows 11 / RTX 5080 (16 GB) / 32 GB RAM and a georeferenced aerial orthophoto. ComfyUI is the interface; reconstruction occurs in an isolated Python worker. Neither scan nor orthophoto is uploaded to an AI service.
+Turn a local **LAS or LAZ scan into a textured 3D scene**. The default result is a self-contained `scene.glb` with separately named objects. The workflow processes all tiles, including vegetation meshes. It uses LAS RGB when available and neutral gray when color is missing. No photograph, cloud service or manual tile assembly is required.
+
+## Quick start
+
+1. Install the node and isolated worker below. Start with a small, metric scan crop to check quality and resource usage.
+2. Drag [laser_scene.json](workflows/laser_scene.json) into ComfyUI. Set `scan_path` to an absolute file path. The default Windows setup uses Ubuntu under WSL2 and the isolated worker at `~/campus-env/bin/python`. Linux uses the same path natively. Leave `worker_python` blank for this location or supply the full worker executable path.
+3. Choose `output_mode` and queue the prompt. The compact node uses NKSR on CUDA by default. Choose **Poisson** explicitly for the conventional CPU alternative. Classified terrain uses triangulation in either mode.
+4. Open `scene.glb` from the new run in `ComfyUI/output/campus_rebuild/`. Check `manifest.json` for the coordinate origin, objects, reconstruction method, texture sources, tile counts, tiles without meshes and warnings.
+
+From the activated worker environment, the equivalent command is:
+
+```bash
+python worker.py --scan /path/to/scan.las
+```
+
+The CLI prints the result path under `output/run_<id>/`. Use `--output /path/to/empty_folder` for a specific directory. Output files stay local.
+
+### Output choices
+
+Use the same value in the ComfyUI dropdown or after `--output-mode`.
+
+| Mode | Files | Typical use |
+|---|---|---|
+| `scene-glb` (default) | `scene.glb` with embedded PNGs | Open the complete scene in a single import |
+| `scene-obj` | `scene.obj`, `scene.mtl`, PNGs | Edit named objects and external textures |
+| `tiles-glb` | Individual self-contained GLBs | Stream or import large scans in pieces |
+| `tiles-obj` | Individual OBJ/MTL/PNG sets | Edit selected parts |
+| `tiles` | Both individual formats | Original CampusRebuild layout |
+| `all` | Both scenes and both individual formats | Compare formats or prepare multiple deliveries |
+
+Both nodes return `manifest_path`, `output_directory` and `scene_path` strings. The last is empty for tiles-only modes and points to the GLB for `all`. Manifest `scenes` maps each combined format to its relative filename. Asset `name` matches the scene object. Asset `obj` and `glb` paths appear only for separate files. Optional LODs are separate files in the chosen format(s), never duplicate visible geometry in the scene.
+
+The exporter streams combined geometry and textures to temporary disk. Allow space for both staging and final files. A GLB must fit below 4 GiB. Choose `tiles-glb` for large scans. A single import can also exceed your editor's memory. The advanced workflow exposes tile previews, LODs, segmentation, orthophotos, registered cameras and vegetation placement metadata.
+
+**Migration.** The original `CampusRebuild` class and first two output slots remain available. Existing API prompts without `output_mode` still use `tiles`. In older UI workflows, select `tiles` explicitly to preserve separate files and clear any placeholder orthophoto. To reproduce the previous CLI defaults add `--output-mode tiles --preview-tiles 1 --vegetation instances`.
 
 ## What the pipeline does
 
@@ -11,16 +45,16 @@ Local LAS/LAZ → separate, optimized 3D assets, tailored to Windows 11 / RTX 50
 5. UV-unwraps each asset, projects a georeferenced RGB orthophoto onto upward/near-horizontal visible surfaces using its CRS and affine transform, optionally projects calibrated ground photographs, and falls back to original LAS RGB or neutral gray for uncovered surfaces. Exports UV textures, MTL/OBJ and GLB; optional separate LOD 1/2 assets.
 6. Writes a manifest with per-asset class, tile, triangles, photo/orthophoto coverage, texture size and vegetation placement metadata. `instances` vegetation mode does not produce tree models: use those approximate placements with your own foliage assets or choose `mesh`.
 
-**Important:** this is a starter implementation, not a fully validated production tool. Core mathematics and workflow definitions have unit tests; the RTX 5080/NKSR build, actual Open3D-ML inference, xatlas/GLB export and real GeoTIFF run have not been executed in the development environment. Aerial ortho cannot show authentic vertical facade appearance. Buildings spanning tiles remain pieces, not automatically joined into one building. There is no automatic Point2Building/PolyFit architectural refinement in this release, no engine importer, no baked collision mesh, and no seam-welding guarantee. The photo projection is a practical approximation, not a multi-view texture-blending system. Use a representative crop first.
+**Important:** this is a starter implementation, not a fully validated production tool. Synthetic CPU runs cover LAS input, xatlas and scene exports. RTX 5080/NKSR, Open3D-ML inference and real campus imagery still need validation. Aerial ortho cannot show authentic vertical facade appearance. Buildings spanning tiles remain pieces, not automatically joined into one building. There is no automatic Point2Building/PolyFit architectural refinement in this release, no engine importer, no baked collision mesh, and no seam-welding guarantee. The photo projection is a practical approximation, not a multi-view texture-blending system. Use a representative crop first.
 
 ## 1. Install the ComfyUI node (Windows)
 
-Extract the `ComfyUI-CampusRebuild` folder exactly once into the existing ComfyUI folder:
+Extract the `LASer` folder exactly once into the existing ComfyUI folder:
 
 ```text
 ComfyUI/
   custom_nodes/
-    ComfyUI-CampusRebuild/
+    LASer/
       __init__.py
       worker.py
       setup_wsl.sh
@@ -28,7 +62,7 @@ ComfyUI/
       ...
 ```
 
-Restart ComfyUI. No packages need to be installed in ComfyUI's Python. Search for **CampusRebuild • LAS/LAZ → Meshes** or drag `workflows/campus_rebuild.json` into ComfyUI. The node only invokes the worker with explicit paths. `campus_rebuild_api.json` is the equivalent backend API prompt, not the normal workflow file.
+Restart ComfyUI. No packages need to be installed in ComfyUI's Python. Search for **LASer • LAS/LAZ → Scene** or **CampusRebuild • LAS/LAZ → Meshes (Advanced)**. The advanced UI example is [campus_rebuild.json](workflows/campus_rebuild.json). Files ending in `_api.json` are equivalent backend prompts.
 
 ## 2. Install the isolated NKSR worker in WSL2 (recommended)
 
@@ -45,12 +79,12 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
 3. In Ubuntu `cd` to the installed node's Windows folder (example — replace with your actual path):
 
    ```bash
-   cd '/mnt/c/ComfyUI/custom_nodes/ComfyUI-CampusRebuild'
+   cd '/mnt/c/ComfyUI/custom_nodes/LASer'
    bash setup_wsl.sh
    ```
 
    The script creates `$HOME/campus-env`, installs matching PyTorch and packages, clones NKSR into `$HOME/campus-nksr-src`, compiles it, and runs an import/CUDA probe. This may need many GB of download space and time; it does not change ComfyUI. If compilation fails, follow the upstream NKSR README and inspect the first compilation error. Do not mix torch-scatter wheels from different PyTorch/CUDA releases. Model weights may download on first reconstruction.
-4. Copy the exact `Worker Python` path printed by the script into the ComfyUI node, e.g. `/home/alex/campus-env/bin/python`. Worker mode `WSL2`; distro name must match `wsl -l -q` (default `Ubuntu`).
+4. For a custom installation path, copy the exact `Worker Python` path printed by the script into the ComfyUI node, e.g. `/home/alex/campus-env/bin/python`. Worker mode `WSL2`; distro name must match `wsl -l -q` (default `Ubuntu`).
 
 **Alternative smoke test without NKSR:** in an isolated Python 3.11 environment on Windows or WSL, install `pip install -r requirements-worker.txt`, run `python probe.py`, then use method `Poisson` and device `cpu`. This only tests the non-neural I/O, tiling and mesh/texturing plumbing; it is not the recommended quality reconstruction. Native Windows NKSR compilation has not been validated; WSL2 is recommended for the AI path.
 
@@ -58,12 +92,12 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
 
 Start with a **representative 30 × 30 m crop containing one building**, exported to LAS/LAZ (e.g. CloudCompare). Use the same CRS and metres as the original data. Full scans of 1–10 GB are processed in tiles, but even preview mode first reads/indexes the full input unless you provide a crop. Keep substantial free disk space for temporary tiles, model downloads, and exported textures. The temporary spool is removed after the process completes or handles an error.
 
-In the ComfyUI workflow change these inputs:
+For a controlled first-tile preview, use the advanced ComfyUI workflow with these settings:
 
 | Field | Starting value |
 |---|---|
 | `scan_path` | `C:/campus/test_crop.laz` (your real file or a directory of LAS/LAZ files) |
-| `orthophoto_geotiff` | `C:/campus/orthophoto.tif` (your actual georeferenced RGB TIFF, not just a JPG) |
+| `orthophoto_geotiff` | Leave blank for scan-only input. Optionally select a georeferenced RGB TIFF. |
 | `lidar_crs_override` | Leave blank if LAS header has the real CRS. Otherwise enter its known CRS, e.g. `EPSG:xxxx`. Do not guess. |
 | `worker_python` | Printed by WSL setup |
 | `method` / `device` | `NKSR` / `cuda` |
@@ -78,7 +112,7 @@ In the ComfyUI workflow change these inputs:
 | `preview_tiles` | `1`; set `0` to process all tiles |
 | `generate_lods` | Off for first run; enable for additional 50% / 15% assets |
 
-Queue Prompt. Progress appears in the ComfyUI terminal/backend log. Each run creates a new unique output directory under `ComfyUI/output/campus_rebuild` (or your chosen absolute folder), so completed work is not overwritten. Check `manifest.json` status and coverage. If a run fails, check logs; partial successful assets remain. If the WSL process is still running after cancelling in the UI, stop the worker from the Ubuntu terminal.
+Queue Prompt. Progress appears in the ComfyUI terminal/backend log. Each run creates a new unique output directory under `ComfyUI/output/campus_rebuild` (or your chosen absolute folder), so completed work is not overwritten. Check `manifest.json` status and coverage. If a run fails, check the log and manifest. Combined scenes are finalized only after processing all selected tiles. Completed individual files can remain after a failure. If the WSL process is still running after cancelling in the UI, stop the worker from the Ubuntu terminal.
 
 If the original scan contains both aerial and mobile data, first ensure their registration is consistent in CloudCompare; the pipeline assumes input XYZ coordinates are already aligned. All LAS files must use a consistent projected coordinate system in metres. Only enter CRS override when you know it is the real coordinate system; the worker does not reproject or repair mismatched scans automatically.
 
@@ -121,7 +155,7 @@ Check printed control-point residuals. Use only accurate registration; a poor fi
 ## 6. Import into the engine
 
 - OBJ/MTL/PNG: Z-up, metres; keep each matching set together. Can be imported into Blender and exported as FBX if the engine workflow prefers FBX. GLB: Y-up, metres, embedded base color, one material per asset.
-- Mesh vertices use one common **campus-local origin** rather than massive map coordinates; each asset is already at its proper position relative to the others. Import all LOD0 assets with the same origin/transform. Engine-specific axis and metre-to-centimetre conversion may be needed. `manifest.json` supplies the offset back to georeferenced coordinates; do not casually add that offset to a floating-point game scene.
+- Mesh vertices use one common **campus-local origin** rather than massive map coordinates; each asset is already at its proper position relative to the others. Open the combined scene once, or import all individual LOD0 assets with the same origin/transform. Loading both duplicates geometry. Engine-specific axis and metre-to-centimetre conversion may be needed. `manifest.json` supplies the offset back to georeferenced coordinates; do not casually add that offset to a floating-point game scene.
 - Do not import `_LOD1` or `_LOD2` meshes as extra visible objects: link them as LODs in Unity/Unreal or use the engine's automated LODs. For high-resolution Unreal, test Nanite, World Partition and HLOD.
 - Use vegetation placement metadata to place foliage instances. Use engine-made simple collision meshes rather than complex per-triangle collision everywhere. If buildings are sliced between tiles, merge or group them where individual object editing matters.
 
@@ -136,11 +170,11 @@ $HOME/campus-env/bin/python worker.py \
  --output /mnt/c/campus/test_out --method NKSR --preview-tiles 1
 ```
 
-For synthetic test data (requires worker dependencies):
+For synthetic test data (requires worker dependencies, run from the project directory):
 
 ```bash
 $HOME/campus-env/bin/python make_demo_las.py /tmp/campus_demo.las
-$HOME/campus-env/bin/python worker.py --scan /tmp/campus_demo.las --output /tmp/campus_demo_out --method Poisson --device cpu --texture-size 512
+$HOME/campus-env/bin/python worker.py --scan /tmp/campus_demo.las --output /tmp/campus_demo_out --method Poisson --device cpu --texture-size 512 --output-mode all --lods
 ```
 
 Synthetic demo uses LAS RGB, so leave orthophoto blank. Run `python -m unittest discover -s tests -v` from the package root to repeat core regression checks.

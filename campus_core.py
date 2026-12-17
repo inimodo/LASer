@@ -75,14 +75,19 @@ def obj_export(path, verts, faces, uv=None, image=None):
     with path.open('w', encoding='utf-8') as f:
         f.write('# CampusRebuild | metres, Z-up, shared local origin\n')
         if has_uv: f.write(f'mtllib {mtl.name}\nusemtl campus\n')
-        np.savetxt(f, verts, fmt='v %.6f %.6f %.6f')
-        if has_uv:
-            np.savetxt(f, uv, fmt='vt %.8f %.8f')
-            i = np.asarray(faces, dtype=np.int64)+1
-            for a,b,c in i:
-                f.write(f'f {a}/{a} {b}/{b} {c}/{c}\n')
-        else:
-            np.savetxt(f, np.asarray(faces,dtype=np.int64)+1, fmt='f %d %d %d')
+        obj_geometry(f, verts, faces, uv if has_uv else None)
+
+
+def obj_geometry(f, verts, faces, uv=None, offset=0):
+    """Append one object, keeping position and UV indices in lockstep."""
+    np.savetxt(f, verts, fmt='v %.6f %.6f %.6f')
+    if uv is not None:
+        np.savetxt(f, uv, fmt='vt %.8f %.8f')
+        i = np.asarray(faces, dtype=np.int64)+1+offset
+        for a,b,c in i:
+            f.write(f'f {a}/{a} {b}/{b} {c}/{c}\n')
+    else:
+        np.savetxt(f, np.asarray(faces,dtype=np.int64)+1+offset, fmt='f %d %d %d')
 
 
 def raster_surface(vertices, faces, uvs, size, return_normals=False):

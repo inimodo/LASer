@@ -1,10 +1,11 @@
-"""Local, tiled campus reconstruction: LAS/LAZ -> editable, textured OBJ assets.
+"""Local, tiled campus reconstruction: LAS/LAZ -> a textured scene or tiled assets.
 Run in a separate Python environment. NKSR is the default neural mesher.
 """
 from pathlib import Path
-import argparse, json, math, sys, tempfile, time, gc, shutil
+import argparse, json, tempfile, gc, uuid
 import numpy as np
-from campus_core import tile_indices, spatial_sample, laser_classes, raster_surface, obj_export
+from campus_core import tile_indices, spatial_sample, laser_classes, raster_surface
+from scene_export import MODES, SceneExporter
 
 
 def log(msg): print(msg,flush=True)
@@ -12,7 +13,7 @@ def log(msg): print(msg,flush=True)
 
 def load_tiles(source, spool, tile_size, voxel, max_points):
     import laspy
-    paths=sorted(source.glob('**/*.las'))+sorted(source.glob('**/*.laz')) if source.is_dir() else [source]
+    paths=sorted(p for p in source.rglob('*') if p.is_file() and p.suffix.lower() in ('.las', '.laz')) if source.is_dir() else [source]
     if not paths: raise FileNotFoundError('No LAS/LAZ files found')
     boxes=[]; crs_values=[]; has_rgb=False
     for p in paths:
@@ -106,8 +107,15 @@ def ground_mesh(pts, voxel):
     for i,j in zip(cuts[:-1],cuts[1:]):
         ids=order[i:j]; keep.append(ids[np.argmin(abs(pts[ids,2]-np.median(pts[ids,2])))])
     v=pts[keep]
-    if len(v)<3: raise ValueError('not enough distinct ground samples')
-    faces=Delaunay(v[:,:2]).simplices
+    if len(v) < 3:
+        return None
+    try:
+        faces = Delaunay(v[:, :2]).simplices
+    except QhullError:
+        # A scan strip at the edge of a tile may be a line, not a surface.
+        if np.linalg.matrix_rank(v[:, :2].astype(float) - v[0, :2]) < 2:
+            return None
+        raise
     tri=v[faces]; dist=np.max(np.linalg.norm(tri-np.roll(tri,1,axis=1),axis=2),axis=1)
     faces=faces[dist<max(voxel*12,2.0)]
     m=o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(v),o3d.utility.Vector3iVector(faces)); m.remove_unreferenced_vertices()
@@ -161,12 +169,11 @@ def trim_mesh(mesh, pts, key, size, max_gap):
     mesh.remove_degenerate_triangles(); mesh.remove_duplicated_triangles(); mesh.remove_duplicated_vertices(); return mesh
 
 
-def atlas_export(base, mesh, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7):
+def atlas_export(exporter, base, mesh, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, lod=False):
     import xatlas
     from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
-    import trimesh
     v=np.asarray(mesh.vertices,dtype=np.float32); f=np.asarray(mesh.triangles,dtype=np.uint32)
     vm,tri,uv=xatlas.parametrize(v,f)
     verts=v[vm]; tri=np.asarray(tri).reshape(-1,3)
@@ -184,35 +191,35 @@ def atlas_export(base, mesh, support, support_rgb, support_valid, origin, textur
     # Pad the gutters using nearest valid texel to avoid black seams at mip levels.
     _,indices=distance_transform_edt(~valid,return_indices=True)
     img=img[tuple(indices)]
-    image=base.with_suffix('.png'); Image.fromarray(img).save(image)
-    obj_export(base.with_suffix('.obj'),verts,tri,uv,image)
-    visual=trimesh.visual.texture.TextureVisuals(uv=uv,material=trimesh.visual.material.PBRMaterial(baseColorTexture=Image.fromarray(img),metallicFactor=0,roughnessFactor=1))
-    # GLB is Y-up: rotate from LAS/OBJ Z-up to glTF Y-up, preserving handedness.
-    glv=verts[:,[0,2,1]].copy(); glv[:,2]*=-1
-    tm=trimesh.Trimesh(vertices=glv,faces=tri,visual=visual,process=False)
-    tm.export(base.with_suffix('.glb'))
-    return {'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size}
+    files = exporter.add(base, verts, tri, uv, Image.fromarray(img), lod=lod)
+    return {**files, 'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size}
 
 
 def main(args):
-    import open3d as o3d
-    source=Path(args.scan).resolve(); out=Path(args.output).resolve()
+    if not args.scan.strip():
+        raise ValueError('Provide a LAS/LAZ file or scan directory')
+    source = Path(args.scan).expanduser().resolve()
+    out = (Path(args.output).expanduser().resolve() if args.output else
+           Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}')
+    log(f'Output: {out}')
     if not source.exists(): raise FileNotFoundError(source)
     if source.is_file() and source.suffix.lower() not in ['.las','.laz']: raise ValueError('Expected LAS or LAZ')
     if not 0<=args.overlap<args.tile_size/2: raise ValueError('Overlap must be nonnegative and below half the tile size')
+    if args.preview_tiles < 0: raise ValueError('Preview tile count must be zero (all) or positive')
     if out.exists() and any(out.iterdir()): raise ValueError('Output directory must be empty (prevents overwriting existing assets)')
     out.mkdir(parents=True,exist_ok=True)
-    manifest={'status':'running','assets':[],'warnings':[],'vegetation_instances':[]}
+    manifest={'status':'running','output_mode':args.output_mode,'scenes':{},'assets':[],'warnings':[],'vegetation_instances':[]}
     def save():
         tmp=out/'manifest.tmp'; tmp.write_text(json.dumps(manifest,indent=2)); tmp.replace(out/'manifest.json')
     save()
     projector=None; ortho=None
-    if args.photos:
-        from registered_photos import PhotoProjector
-        projector=PhotoProjector(args.photos)
     try:
-        model=NeuralMesher(args.method,args.device)
-        with tempfile.TemporaryDirectory(prefix='campus-spool-',dir=out) as directory:
+        if args.photos:
+            from registered_photos import PhotoProjector
+            projector=PhotoProjector(args.photos)
+        model = None
+        with (tempfile.TemporaryDirectory(prefix='campus-spool-', dir=out) as directory,
+              SceneExporter(out, Path(directory), args.output_mode) as exporter):
             spool=Path(directory); origin,keys,count,has_rgb,crs=load_tiles(source,spool,args.tile_size,args.voxel,args.max_points)
             if args.orthophoto:
                 from orthophoto import OrthophotoProjector
@@ -221,6 +228,8 @@ def main(args):
             if not has_rgb and projector is None and ortho is None: manifest['warnings'].append('No registered photographs or LiDAR RGB: textures are neutral gray, not real appearance.')
             if ortho and not has_rgb and not projector: manifest['warnings'].append('Orthophoto only: steep facades and uncovered areas use neutral gray. Ground-level photographs or LAS RGB are required for true facade textures.')
             if args.preview_tiles: keys=keys[:args.preview_tiles]
+            manifest.update(selected_tile_count=len(keys), vegetation=args.vegetation,
+                            glb_from_local_xyz=['x', 'z', '-y'])
             for number,key in enumerate(keys,1):
                 log(f'Tile {number}/{len(keys)}: {key}')
                 q,rgb,cl,rv=get_tile(spool,key,args.tile_size,args.overlap,args.voxel,args.max_points)
@@ -247,7 +256,15 @@ def main(args):
                         if len(points)<50: continue
                         stem=f'tile_{key[0]}_{key[1]}_{name}_{inst:03d}'; base=out/stem
                         try:
-                            mesh=ground_mesh(points,max(.1,args.voxel)) if label==1 else model.mesh(points,args.voxel)
+                            if label == 1:
+                                mesh = ground_mesh(points, max(.1, args.voxel))
+                                if mesh is None:
+                                    manifest['warnings'].append(f'{stem}: insufficient non-collinear ground samples')
+                                    continue
+                            else:
+                                if model is None:
+                                    model = NeuralMesher(args.method, args.device)
+                                mesh = model.mesh(points, args.voxel)
                             mesh=trim_mesh(mesh,points,key,args.tile_size,max(args.max_gap,args.voxel*3))
                         except Exception as e:
                             raise RuntimeError(f'{stem}: reconstruction failed; try larger voxel/less dense tile or smaller points cap: {e}') from e
@@ -255,18 +272,39 @@ def main(args):
                         if len(mesh.triangles)>args.triangle_budget:
                             mesh=mesh.simplify_quadric_decimation(args.triangle_budget)
                         mesh.remove_degenerate_triangles(); mesh.remove_unreferenced_vertices()
-                        stat=atlas_export(base,mesh,pts,rgb[ix],rv[ix],origin,args.texture_size,projector,q,ortho,max(args.max_gap,args.voxel*4))
-                        entry={'name':stem,'class':name,'tile':list(key),'obj':stem+'.obj','glb':stem+'.glb',**stat,'lods':[]}
+                        if len(mesh.triangles) < 4:
+                            continue
+                        support = (pts, rgb[ix], rv[ix], origin)
+                        projection = (projector, q, ortho, max(args.max_gap, args.voxel * 4))
+                        stat = atlas_export(exporter, base, mesh, *support, args.texture_size, *projection)
+                        entry = {'name': stem, 'class': name, 'tile': list(key),
+                                 'reconstruction': 'Delaunay' if label == 1 else args.method,
+                                 **stat, 'lods': []}
                         if args.lods:
                             for lod,ratio in [(1,.5),(2,.15)]:
                                 target=max(4,int(len(mesh.triangles)*ratio)); low=mesh.simplify_quadric_decimation(target)
                                 low.remove_degenerate_triangles(); low.remove_unreferenced_vertices()
                                 if len(low.triangles)<4: continue
-                                b=out/f'{stem}_LOD{lod}'; stat2=atlas_export(b,low,pts,rgb[ix],rv[ix],origin,max(256,args.texture_size//(2**lod)),projector,q,ortho,max(args.max_gap,args.voxel*4))
-                                entry['lods'].append({'level':lod,'obj':b.name+'.obj','glb':b.name+'.glb',**stat2})
+                                b = out / f'{stem}_LOD{lod}'
+                                resolution = max(256, args.texture_size // (2 ** lod))
+                                stat2 = atlas_export(exporter, b, low, *support, resolution, *projection, lod=True)
+                                entry['lods'].append({'level':lod,**stat2})
                         manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
                         del mesh; gc.collect()
-            if not manifest['assets']: raise RuntimeError('No mesh assets produced; check scan density, class labels and parameters.')
+            meshed = {tuple(asset['tile']) for asset in manifest['assets']}
+            missing = [key for key in keys if key not in meshed]
+            manifest['tiles_without_mesh'] = missing
+            if missing:
+                manifest['warnings'].append(
+                    f'{len(missing)} selected tile(s) produced no mesh. Check density, class labels, '
+                    'voxel size and vegetation mode. Instance placements are metadata only.')
+            for warning in manifest['warnings']:
+                log(f'Warning: {warning}')
+            if not meshed:
+                raise RuntimeError('No mesh assets produced. Check manifest warnings and scan parameters.')
+            manifest['scenes'] = exporter.finish()
+            for scene in manifest['scenes'].values():
+                log(f'Scene: {out / scene}')
         manifest['status']='complete'; save(); log(f'Finished: {len(manifest["assets"])} assets in {out}')
     except BaseException as e:
         manifest.update(status='failed',error=str(e)); save(); raise
@@ -276,7 +314,9 @@ def main(args):
 
 def parse():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--scan',required=True); p.add_argument('--output',required=True); p.add_argument('--photos',default='')
+    p.add_argument('--scan',required=True); p.add_argument('--output',help='Empty directory (default: output/run_<id>)'); p.add_argument('--photos',default='')
+    p.add_argument('--output-mode', choices=list(MODES), default='scene-glb',
+                   help='Combined scene (default: scene-glb), separate tiles, or all exports')
     p.add_argument('--orthophoto',default=''); p.add_argument('--lidar-crs',default='')
     p.add_argument('--method',choices=['NKSR','Poisson'],default='NKSR'); p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
     p.add_argument('--segmentation',choices=['LAS classification','RandLA-Net','none'],default='LAS classification')
@@ -284,7 +324,7 @@ def parse():
     p.add_argument('--tile-size',type=float,default=30); p.add_argument('--overlap',type=float,default=2); p.add_argument('--voxel',type=float,default=.12)
     p.add_argument('--max-points',type=int,default=400000); p.add_argument('--triangle-budget',type=int,default=40000); p.add_argument('--max-gap',type=float,default=.7)
     p.add_argument('--texture-size',type=int,choices=[256,512,1024,2048,4096],default=1024)
-    p.add_argument('--vegetation',choices=['instances','mesh'],default='instances'); p.add_argument('--preview-tiles',type=int,default=1); p.add_argument('--lods',action='store_true')
+    p.add_argument('--vegetation',choices=['instances','mesh'],default='mesh'); p.add_argument('--preview-tiles',type=int,default=0,help='Limit tiles (default: 0 = full scan)'); p.add_argument('--lods',action='store_true')
     return p.parse_args()
 
 if __name__=='__main__': main(parse())

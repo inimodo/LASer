@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.las
+*.laz
+*.pth
+*.ckpt
+*.pt
+output/
+run_*/
+campus-spool-*/

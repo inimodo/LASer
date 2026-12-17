@@ -49,8 +49,20 @@ class TestCore(unittest.TestCase):
     def test_workflow_inputs(self):
         import importlib.util
         spec=importlib.util.spec_from_file_location('campus_node',ROOT/'__init__.py'); node=importlib.util.module_from_spec(spec); spec.loader.exec_module(node)
-        fields=list(node.CampusRebuild.INPUT_TYPES()['required'])
-        wf=json.loads((ROOT/'workflows/campus_rebuild.json').read_text()); api=json.loads((ROOT/'workflows/campus_rebuild_api.json').read_text())
-        self.assertEqual(list(api['1']['inputs']),fields); self.assertEqual(wf['nodes'][0]['widgets_values'],list(api['1']['inputs'].values())); self.assertTrue(node.CampusRebuild.OUTPUT_NODE)
+        from scene_export import MODES
+        self.assertEqual(node.OUTPUT_MODES, list(MODES))
+        for stem in ('campus_rebuild', 'laser_scene'):
+            wf = json.loads((ROOT / f'workflows/{stem}.json').read_text())['nodes'][0]
+            api = json.loads((ROOT / f'workflows/{stem}_api.json').read_text())['1']
+            cls = node.NODE_CLASS_MAPPINGS[api['class_type']]
+            fields = cls.INPUT_TYPES()
+            self.assertTrue(cls.OUTPUT_NODE)
+            self.assertEqual(wf['type'], api['class_type'])
+            self.assertEqual(list(api['inputs']), list(fields['required']) + list(fields.get('optional', {})))
+            self.assertEqual(wf['widgets_values'], list(api['inputs'].values()))
+            self.assertEqual([o['name'] for o in wf['outputs']], list(cls.RETURN_NAMES))
+            self.assertEqual(api['inputs']['output_mode'], 'scene-glb')
+            self.assertFalse(api['inputs'].get('orthophoto_geotiff'))
+            self.assertFalse(api['inputs'].get('preview_tiles'))
 
 if __name__=='__main__': unittest.main()
