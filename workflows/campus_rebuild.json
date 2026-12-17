@@ -1,0 +1,78 @@
+{
+  "last_node_id": 1,
+  "last_link_id": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CampusRebuild",
+      "pos": [
+        180,
+        100
+      ],
+      "size": [
+        470,
+        710
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "manifest_path",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        },
+        {
+          "name": "output_directory",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CampusRebuild"
+      },
+      "widgets_values": [
+        "C:/campus/scan.laz",
+        "campus_rebuild",
+        "WSL2",
+        "/home/YOUR_LINUX_USER/campus-env/bin/python",
+        "Ubuntu",
+        "NKSR",
+        "cuda",
+        "LAS classification",
+        30,
+        2,
+        0.12,
+        400000,
+        40000,
+        0.7,
+        "1024",
+        "instances",
+        1,
+        false,
+        "C:/campus/orthophoto.tif",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ]
+    }
+  ],
+  "links": [],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 1,
+      "offset": [
+        0,
+        0
+      ]
+    }
+  },
+  "version": 0.4
+}

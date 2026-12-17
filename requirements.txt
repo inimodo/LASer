@@ -1,0 +1,2 @@
+# Custom node itself uses only the Python standard library.
+# Worker dependencies are isolated in requirements-worker.txt.
