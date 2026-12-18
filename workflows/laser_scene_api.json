@@ -4,7 +4,7 @@
     "inputs": {
       "scan_path": "C:/campus/scan.las",
       "output_mode": "scene-glb",
-      "method": "NKSR",
+      "method": "Poisson",
       "worker_python": ""
     }
   }

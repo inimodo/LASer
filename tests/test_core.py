@@ -62,6 +62,10 @@ class TestCore(unittest.TestCase):
             self.assertEqual(wf['widgets_values'], list(api['inputs'].values()))
             self.assertEqual([o['name'] for o in wf['outputs']], list(cls.RETURN_NAMES))
             self.assertEqual(api['inputs']['output_mode'], 'scene-glb')
+            self.assertEqual(api['inputs']['method'], 'Poisson')
+            if stem == 'campus_rebuild':
+                self.assertEqual(api['inputs']['worker_mode'], 'native')
+                self.assertEqual(api['inputs']['device'], 'cpu')
             self.assertFalse(api['inputs'].get('orthophoto_geotiff'))
             self.assertFalse(api['inputs'].get('preview_tiles'))
 

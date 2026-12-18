@@ -1,10 +1,8 @@
 """Scene round trips and an isolated worker smoke test using only generated data."""
 import importlib.util
 import json
-import os
 from pathlib import Path
 import sys
-import shutil
 import tempfile
 import types
 import unittest
@@ -15,7 +13,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scene_export import Glb, MODES, SceneExporter
+from scene_export import Glb, MODES, SceneExporter, find_blender
 
 
 class TestScenes(unittest.TestCase):
@@ -89,12 +87,12 @@ class TestScenes(unittest.TestCase):
             self.assertIn('m_IndexBuffer: 000002000100', mesh)
 
     def test_blender_missing(self):
-        with patch('scene_export.shutil.which', return_value=None):
+        with patch('scene_export.find_blender', return_value=None):
             with self.assertRaisesRegex(RuntimeError, 'LASER_BLENDER'):
                 with SceneExporter(self.out, self.spool, 'scene-blend'):
                     self.fail('Should fail before processing the scan')
 
-    @unittest.skipUnless(shutil.which(os.getenv('LASER_BLENDER') or 'blender'), 'needs Blender')
+    @unittest.skipUnless(find_blender(), 'needs Blender')
     def test_blender_reopen(self):
         import subprocess
         with SceneExporter(self.out, self.spool, 'scene-blend') as exporter:
@@ -147,9 +145,9 @@ for name, x in [('house', 70), ('terrain', 0)]:
             for image in (g.visual.material.baseColorTexture, o.visual.material.image):
                 self.assertEqual(image.getpixel((0, 0)), (x, 90, 100))
 
-    @unittest.skipUnless(os.name != 'nt' and all(importlib.util.find_spec(m)
+    @unittest.skipUnless(all(importlib.util.find_spec(m)
                          for m in ['laspy', 'open3d', 'xatlas', 'trimesh']),
-                         'needs native Linux/macOS worker dependencies')
+                         'needs native worker dependencies')
     def test_scan_only_node(self):
         import laspy
         import trimesh
@@ -157,7 +155,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
         node = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(node)
         # Two disconnected patches, no RGB or imagery. Each occupies its own tile.
-        scan = self.out / 'two patches.LAS'
+        scan = self.out / 'Gärten & two patches.LAS'
         header = laspy.LasHeader(point_format=0, version='1.2')
         header.offsets = [400000, 5000000, 100]
         las = laspy.LasData(header)
@@ -169,7 +167,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
         las.write(scan)
         paths = types.SimpleNamespace(get_output_directory=lambda: str(self.out))
         with patch.dict(sys.modules, folder_paths=paths):
-            result = node.LASerScene().run(str(scan), 'scene-glb', 'Poisson', sys.executable)
+            result = node.LASerScene().run(f'"{scan}"', 'scene-glb', 'Poisson', f'"{sys.executable}"')
         manifest, directory, scene = map(Path, result['result'])
         data = json.loads(manifest.read_text())
         self.assertEqual(data['origin_lidar_xyz'], [400000, 5000000, 100])

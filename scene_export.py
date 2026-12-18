@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -92,6 +93,27 @@ class Glb:
             shutil.copyfileobj(self.binary, dest, length=1024**2)
 
 
+def find_blender():
+    override = os.getenv('LASER_BLENDER')
+    if override:
+        return shutil.which(override.strip('"'))
+    blender = shutil.which('blender')
+    if blender or os.name != 'nt':
+        return blender
+
+    # The Windows MSI installs into a versioned folder without updating PATH.
+    roots = [os.getenv('ProgramW6432'), os.getenv('ProgramFiles')]
+    if os.getenv('LOCALAPPDATA'):
+        roots.append(Path(os.environ['LOCALAPPDATA']) / 'Programs')
+    candidates = []
+    for root in filter(None, roots):
+        for exe in (Path(root) / 'Blender Foundation').glob('Blender */blender.exe'):
+            version = re.fullmatch(r'Blender (\d+)\.(\d+)', exe.parent.name)
+            if version and int(version[1]) >= 4 and exe.is_file():
+                candidates.append((int(version[1]), int(version[2]), str(exe)))
+    return max(candidates)[2] if candidates else None
+
+
 class SceneExporter:
     def __init__(self, out, spool, mode):
         self.out, self.spool = out, spool
@@ -104,7 +126,7 @@ class SceneExporter:
             from unity_export import UnityScene
             self.unity = UnityScene(self.spool / 'Unity')
         if 'blend' in self.scenes:
-            self.blender = shutil.which(os.getenv('LASER_BLENDER') or 'blender')
+            self.blender = find_blender()
             if not self.blender:
                 raise RuntimeError('Install Blender 4.x in the worker environment and add blender '
                                    'to PATH or set LASER_BLENDER to its executable.')

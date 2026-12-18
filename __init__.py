@@ -6,6 +6,24 @@ ROOT=Path(__file__).resolve().parent
 OUTPUT_MODES = ['scene-glb', 'scene-obj', 'scene-blend', 'scene-unity', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
 
 
+def _native_worker():
+    if os.name == 'nt':
+        root = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+        installed = root / 'LASer' / 'worker' / 'Scripts' / 'python.exe'
+        previous = Path.home() / 'campus-env' / 'Scripts' / 'python.exe'
+        if not installed.is_file() and previous.is_file():
+            return previous
+        return installed
+    return Path.home() / 'campus-env' / 'bin' / 'python'
+
+
+def _compact_worker_mode(method, worker_python):
+    # Keep existing compact prompts with an explicit WSL interpreter working.
+    if os.name == 'nt' and (worker_python.startswith('/') or (method == 'NKSR' and not worker_python)):
+        return 'WSL2'
+    return 'native'
+
+
 def _wsl_prefix(distro):
     return ['wsl.exe','-d',distro,'--exec']
 
@@ -23,11 +41,11 @@ class CampusRebuild:
         return {'required':{
             'scan_path':('STRING',{'default':'C:/campus/scan.las'}),
             'output_folder':('STRING',{'default':'campus_rebuild'}),
-            'worker_mode':(['WSL2','native'],),
+            'worker_mode':(['native','WSL2'],),
             'worker_python':('STRING',{'default':''}),
             'wsl_distro':('STRING',{'default':'Ubuntu'}),
-            'method':(['NKSR','Poisson'],),
-            'device':(['cuda','cpu'],),
+            'method':(['Poisson','NKSR'],),
+            'device':(['cpu','cuda'],),
             'segmentation':(['LAS classification','RandLA-Net','none'],),
             'tile_size_m':('FLOAT',{'default':30,'min':5,'max':200,'step':5}),
             'overlap_m':('FLOAT',{'default':2,'min':0,'max':10,'step':.5}),
@@ -57,7 +75,10 @@ class CampusRebuild:
 
     def run(self,scan_path,output_folder,worker_mode,worker_python,wsl_distro,method,device,segmentation,tile_size_m,overlap_m,voxel_m,max_points_per_tile,triangle_budget,max_gap_m,texture_size,vegetation,preview_tiles,generate_lods,orthophoto_geotiff,lidar_crs_override,registered_photo_manifest,segmentation_python,segmentation_config,segmentation_checkpoint,output_mode='tiles'):
         import folder_paths
-        if not scan_path.strip():
+        # Windows Explorer's Copy as path includes a pair of double quotes.
+        scan_path = scan_path.strip().strip('"')
+        worker_python = worker_python.strip().strip('"')
+        if not scan_path:
             raise ValueError('Provide a LAS/LAZ file or scan directory')
         scan=Path(scan_path).expanduser().resolve()
         if not scan.exists(): raise FileNotFoundError(f'Cannot find scan: {scan}')
@@ -74,12 +95,16 @@ class CampusRebuild:
                 home = subprocess.check_output(cmd + ['printenv', 'HOME'], text=True).strip()
                 worker_python = home + '/campus-env/bin/python'
             else:
-                exe = 'Scripts/python.exe' if os.name == 'nt' else 'bin/python'
-                worker_python = str(Path.home() / 'campus-env' / exe)
+                worker_python = str(_native_worker())
                 if not Path(worker_python).is_file():
-                    raise FileNotFoundError(f'No worker at {worker_python}. Set worker_python to your isolated Python executable.')
+                    hint = 'Run setup_windows.cmd or set worker_python.' if os.name == 'nt' else 'Set worker_python.'
+                    raise FileNotFoundError(f'No worker at {worker_python}. {hint}')
         # No shell string interpolation: paths with spaces remain single arguments.
-        cmd += [worker_python,path(ROOT/'worker.py'),'--scan',path(scan),'--output',path(out),'--method',method,'--device',device,'--segmentation',segmentation,'--tile-size',str(tile_size_m),'--overlap',str(overlap_m),'--voxel',str(voxel_m),'--max-points',str(max_points_per_tile),'--triangle-budget',str(triangle_budget),'--max-gap',str(max_gap_m),'--texture-size',texture_size,'--vegetation',vegetation,'--preview-tiles',str(preview_tiles)]
+        cmd.append(worker_python)
+        if not wsl:
+            # Ignore Python configuration inherited from portable ComfyUI.
+            cmd.extend(['-E', '-s', '-X', 'utf8'])
+        cmd += [path(ROOT/'worker.py'),'--scan',path(scan),'--output',path(out),'--method',method,'--device',device,'--segmentation',segmentation,'--tile-size',str(tile_size_m),'--overlap',str(overlap_m),'--voxel',str(voxel_m),'--max-points',str(max_points_per_tile),'--triangle-budget',str(triangle_budget),'--max-gap',str(max_gap_m),'--texture-size',texture_size,'--vegetation',vegetation,'--preview-tiles',str(preview_tiles)]
         cmd.extend(['--output-mode', output_mode])
         if generate_lods: cmd.append('--lods')
         if orthophoto_geotiff: cmd.extend(['--orthophoto',path(orthophoto_geotiff)])
@@ -129,9 +154,10 @@ class LASerScene(CampusRebuild):
         fields = CampusRebuild.INPUT_TYPES()['required']
         options = {name: spec[0][0] if isinstance(spec[0], list) else spec[1]['default']
                    for name, spec in fields.items()}
+        worker_python = worker_python.strip().strip('"')
         options.update(scan_path=scan_path, output_mode=output_mode, method=method,
                        device='cuda' if method == 'NKSR' else 'cpu',
-                       worker_mode='WSL2' if os.name == 'nt' else 'native',
+                       worker_mode=_compact_worker_mode(method, worker_python),
                        worker_python=worker_python)
         return super().run(**options)
 

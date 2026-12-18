@@ -1,8 +1,8 @@
 """Local, tiled campus reconstruction: LAS/LAZ -> a textured scene or tiled assets.
-Run in a separate Python environment. NKSR is the default neural mesher.
+Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR requires a separate AI worker.
 """
 from pathlib import Path
-import argparse, json, tempfile, gc, uuid
+import argparse, json, os, tempfile, gc, uuid
 import numpy as np
 from campus_core import tile_indices, spatial_sample, laser_classes, raster_surface
 from scene_export import MODES, SceneExporter
@@ -202,6 +202,7 @@ def main(args):
     out = (Path(args.output).expanduser().resolve() if args.output else
            Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}')
     log(f'Output: {out}')
+    log(f'Non-terrain reconstruction: {args.method} ({args.device if args.method == "NKSR" else "CPU, conventional"})')
     if not source.exists(): raise FileNotFoundError(source)
     if source.is_file() and source.suffix.lower() not in ['.las','.laz']: raise ValueError('Expected LAS or LAZ')
     if not 0<=args.overlap<args.tile_size/2: raise ValueError('Overlap must be nonnegative and below half the tile size')
@@ -322,13 +323,17 @@ def parse():
     p.add_argument('--output-mode', choices=list(MODES), default='scene-glb',
                    help='GLB (default), OBJ, Blender, Unity, separate tiles, or all GLB/OBJ outputs')
     p.add_argument('--orthophoto',default=''); p.add_argument('--lidar-crs',default='')
-    p.add_argument('--method',choices=['NKSR','Poisson'],default='NKSR'); p.add_argument('--device',choices=['cuda','cpu'],default='cuda')
+    p.add_argument('--method', choices=['NKSR', 'Poisson'], default='Poisson' if os.name == 'nt' else 'NKSR')
+    p.add_argument('--device', choices=['cuda', 'cpu'])
     p.add_argument('--segmentation',choices=['LAS classification','RandLA-Net','none'],default='LAS classification')
     p.add_argument('--seg-python',default=''); p.add_argument('--seg-config',default=''); p.add_argument('--seg-checkpoint',default='')
     p.add_argument('--tile-size',type=float,default=30); p.add_argument('--overlap',type=float,default=2); p.add_argument('--voxel',type=float,default=.12)
     p.add_argument('--max-points',type=int,default=400000); p.add_argument('--triangle-budget',type=int,default=40000); p.add_argument('--max-gap',type=float,default=.7)
     p.add_argument('--texture-size',type=int,choices=[256,512,1024,2048,4096],default=1024)
     p.add_argument('--vegetation',choices=['instances','mesh'],default='mesh'); p.add_argument('--preview-tiles',type=int,default=0,help='Limit tiles (default: 0 = full scan)'); p.add_argument('--lods',action='store_true')
-    return p.parse_args()
+    args = p.parse_args()
+    if args.device is None:
+        args.device = 'cuda' if args.method == 'NKSR' else 'cpu'
+    return args
 
 if __name__=='__main__': main(parse())
