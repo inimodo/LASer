@@ -89,12 +89,30 @@ Stage 06 and both legacy nodes return `manifest_path`, `output_directory` and `s
 
 ### Blender and Unity
 
-- **Blender** · Install Blender 4.x for Windows with its glTF importer. LASer looks for `LASER_BLENDER`, then PATH, then versioned Blender Foundation folders under Program Files and local Programs. For a portable installation set the Windows user variable `LASER_BLENDER` to the full path of `blender.exe` and restart ComfyUI. The staged graph always exports with Windows Blender. Legacy workflows running entirely in WSL2 need Blender inside Ubuntu. The exporter runs Blender headlessly, imports a temporary GLB, packs textures and saves an editable metric Z-up file. Keep space for the temporary GLB and enough RAM for the entire scene. The intermediate GLB must fit below 4 GiB. Open the file with the same or a newer Blender version.
+- **Blender** · Install Blender 4.x or 5.x for Windows. LASer checks `LASER_BLENDER`, then PATH, then versioned Blender Foundation folders under Program Files and local Programs. For a portable installation set the Windows user variable `LASER_BLENDER` to the full path of `blender.exe` and restart ComfyUI. The staged graph uses Windows Blender. Legacy workflows running entirely in WSL2 need Blender inside Ubuntu. Blender builds meshes directly in the background, shares identical images and saves an editable metric Z-up file with packed textures. Allow enough system RAM for the scene. Open it with the same Blender version or newer.
 - **Unity** · No editor is needed during export. Copy `Unity/` as a new folder under `Assets/`, including all `.meta` files. Keep each run in a separate folder. Open `scene.unity`, select an object and press **F** in Scene view. Each GameObject references a mesh asset, Standard material and PNG. One unit is one metre. Local LAS (X, Y, Z) maps to Unity (X, Z, Y), with reversed triangle winding. This targets Unity 2022.3 Built-in Render Pipeline. For URP/HDRP, convert materials in the editor. The scene contains reconstructed objects only. Add your own camera and lighting for Play mode. Editor import still needs verification.
 
 The exporter streams combined geometry and textures to temporary disk. Allow space for both staging and final files. A GLB must fit below 4 GiB. Choose `tiles-glb` for large scans. A single import can also exceed your editor's memory. The advanced workflow exposes tile previews, LODs, segmentation, orthophotos, registered cameras and vegetation placement metadata.
 
 **Migration.** The original `CampusRebuild` class and first two output slots remain available. Existing API prompts without `output_mode` still use `tiles`. In older UI workflows, select `tiles` explicitly to preserve separate files and clear any placeholder orthophoto. To reproduce the previous CLI defaults add `--output-mode tiles --preview-tiles 1 --vegetation instances`.
+
+### Blender memory and recovery
+
+Older LASer files can request every visible texture when the viewport first draws. A large scene can fill VRAM before you see any geometry. New exports and recovered copies open framed in **Solid → Color → Attribute**. The preview samples the imagery at each vertex and can look softer than the packed textures.
+
+**If an existing scene crashes or opens blank**
+
+1. Close the stalled Blender session. Extract the entire updated LASer folder. Use the existing LASer worker or run `setup_windows.cmd` if it is missing.
+2. Drag the original LASer `.blend` onto `recover_blend.cmd`. Blender runs in the background. You do not need the scan or photos. The tool preserves the original and writes a new `_safe.blend` beside it, adding a number if needed.
+3. Open that copy with **Load UI** enabled to use the saved viewport settings. To inspect a roof, select the building, press **Numpad /** for Local View, then set **Color → Texture** in the Solid shading dropdown. Switch back to **Attribute** before leaving Local View or saving.
+
+The default **3072 MiB** budget covers estimated RGBA8 texture storage including mipmaps. Geometry, rendering, drivers and other applications use additional VRAM. If memory is still tight, run this from PowerShell in the LASer folder on the original file to make a smaller copy.
+
+```powershell
+.\recover_blend.cmd "C:\Scans\scene.blend" 1024
+```
+
+For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. LASer downsizes the largest maps only when needed. Use `0` to keep full resolution even for large scenes. Switching to textured shading can then exhaust VRAM again. Changing this setting reuses cached bakes and affects only the Blender output. Stage 06 reports the estimated change. See `blend_textures` in `manifest.json` and compare each asset's `texture_size` with `blender_texture_size`.
 
 ## Drone reconstruction and tuning
 

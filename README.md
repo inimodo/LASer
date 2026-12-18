@@ -18,17 +18,19 @@ Load a fresh **[laser_scene.json](workflows/laser_scene.json)**. Saved graphs ke
 
 | Output mode | What to open |
 |---|---|
-| `scene-blend` · graph default | `scene.blend` with packed textures. Requires Blender 4.x. |
+| `scene-blend` · graph default | `scene.blend` with packed textures. Opens in Solid mode in Blender 4.x or 5.x. |
 | `scene-unity` | Copy `Unity\` into `Assets\` and open `scene.unity` in a Built-in project. |
 | `scene-glb` · launcher default | `scene.glb` with embedded textures |
 | `scene-obj` | `scene.obj` with MTL and PNG files |
 | `tiles-glb`, `tiles-obj`, `tiles` | Separate GLB, OBJ or both |
 | `all` | Combined and separate GLB and OBJ |
 
+**Recover a Blender scene** · Drag the existing `.blend` onto **`recover_blend.cmd`**. Open the new `_safe.blend` copy. [Blender memory settings](docs/guide.md#blender-memory-and-recovery)
+
 **Standalone** · Drag a scan onto **`run_windows.cmd`** or use PowerShell in the LASer folder.
 
 `.\run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`
 
-Start with a **30 m crop** in projected metres. Hidden facades without color stay gray. Review inferred walls and coverage in `manifest.json`. GLB and Blender staging must fit below 4 GiB.
+Start with a **30 m crop** in projected metres. Hidden facades without color stay gray. Review inferred walls and coverage in `manifest.json`. Each GLB must fit below 4 GiB.
 
 [Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)
