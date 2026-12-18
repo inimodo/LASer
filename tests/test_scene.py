@@ -146,7 +146,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
                 self.assertEqual(image.getpixel((0, 0)), (x, 90, 100))
 
     @unittest.skipUnless(all(importlib.util.find_spec(m)
-                         for m in ['laspy', 'open3d', 'xatlas', 'trimesh']),
+                         for m in ['laspy', 'trimesh']),
                          'needs native worker dependencies')
     def test_scan_only_node(self):
         import laspy
@@ -170,6 +170,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
             result = node.LASerScene().run(f'"{scan}"', 'scene-glb', 'Poisson', f'"{sys.executable}"')
         manifest, directory, scene = map(Path, result['result'])
         data = json.loads(manifest.read_text())
+        self.assertEqual(data['worker_python'], sys.version.split()[0])
         self.assertEqual(data['origin_lidar_xyz'], [400000, 5000000, 100])
         self.assertEqual(data['selected_tile_count'], 2)
         self.assertEqual(data['texture_source'], 'neutral_gray')
@@ -180,7 +181,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
         np.testing.assert_allclose(loaded.bounds, [[0, 0, -2.75], [42.75, 3, 0]])
 
     @unittest.skipUnless(all(importlib.util.find_spec(m)
-                         for m in ['laspy', 'lazrs', 'open3d', 'xatlas', 'pyproj']),
+                         for m in ['laspy', 'lazrs', 'pyproj']),
                          'needs LAZ and worker dependencies')
     def test_laz_cli_sparse_edge(self):
         import laspy

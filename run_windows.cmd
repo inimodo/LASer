@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 title LASer - Windows 11
-set "PY=%LOCALAPPDATA%\LASer\worker\Scripts\python.exe"
+set "PY=%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe"
 if not exist "%PY%" (
     echo Run setup_windows.cmd first.
     goto failed

@@ -9,10 +9,7 @@ OUTPUT_MODES = ['scene-glb', 'scene-obj', 'scene-blend', 'scene-unity', 'tiles-g
 def _native_worker():
     if os.name == 'nt':
         root = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
-        installed = root / 'LASer' / 'worker' / 'Scripts' / 'python.exe'
-        previous = Path.home() / 'campus-env' / 'Scripts' / 'python.exe'
-        if not installed.is_file() and previous.is_file():
-            return previous
+        installed = root / 'LASer' / 'worker-3.15.3' / 'Scripts' / 'python.exe'
         return installed
     return Path.home() / 'campus-env' / 'bin' / 'python'
 

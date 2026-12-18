@@ -31,7 +31,7 @@ class TestWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / 'Local AppData'
             win = types.SimpleNamespace(name='nt', environ={'LOCALAPPDATA': str(root)})
-            installed = root / 'LASer' / 'worker' / 'Scripts' / 'python.exe'
+            installed = root / 'LASer' / 'worker-3.15.3' / 'Scripts' / 'python.exe'
             installed.parent.mkdir(parents=True)
             installed.touch()
             with patch.object(node, 'os', win):

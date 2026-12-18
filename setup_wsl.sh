@@ -16,7 +16,7 @@ PY="$ENV_DIR/bin/python"
 "$PY" -m pip install --upgrade pip setuptools wheel ninja
 "$PY" -m pip install 'torch==2.7.0' 'torchvision==0.22.0' --index-url https://download.pytorch.org/whl/cu128
 "$PY" -m pip install 'torch-scatter' --only-binary=:all: -f 'https://data.pyg.org/whl/torch-2.7.0+cu128.html'
-"$PY" -m pip install -r "$ROOT/requirements-worker.txt" 'python-pycg>=1.0.1' matplotlib GitPython pyntcloud plyfile
+"$PY" -m pip install -r "$ROOT/requirements-wsl.txt" 'python-pycg>=1.0.1' matplotlib GitPython pyntcloud plyfile
 SRC="$HOME/campus-nksr-src"
 if [[ ! -d "$SRC/.git" ]]; then git clone https://github.com/nv-tlabs/NKSR.git "$SRC"; fi
 export TORCH_CUDA_ARCH_LIST=12.0 MAX_JOBS=2

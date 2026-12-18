@@ -2,10 +2,11 @@
 Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR requires a separate AI worker.
 """
 from pathlib import Path
-import argparse, json, os, tempfile, gc, uuid
+import argparse, json, os, platform, tempfile, gc, uuid
 import numpy as np
 from campus_core import tile_indices, spatial_sample, laser_classes, raster_surface
 from scene_export import MODES, SceneExporter
+from geometry_session import geometry_session
 
 
 def log(msg): print(msg,flush=True)
@@ -97,86 +98,11 @@ def clusters(points, cell_size=1.0, minimum=100):
     if small: yield np.concatenate(small)
 
 
-def ground_mesh(pts, voxel):
-    import open3d as o3d
-    from scipy.spatial import Delaunay, QhullError
-    # Select the measured point nearest the median height in each XY cell.
-    cell=np.floor(pts[:,:2]/voxel).astype(np.int64)
-    _,inv=np.unique(cell,axis=0,return_inverse=True)
-    order=np.argsort(inv); cuts=np.r_[0,np.cumsum(np.bincount(inv))]; keep=[]
-    for i,j in zip(cuts[:-1],cuts[1:]):
-        ids=order[i:j]; keep.append(ids[np.argmin(abs(pts[ids,2]-np.median(pts[ids,2])))])
-    v=pts[keep]
-    if len(v) < 3:
-        return None
-    try:
-        faces = Delaunay(v[:, :2]).simplices
-    except QhullError:
-        # A scan strip at the edge of a tile may be a line, not a surface.
-        if np.linalg.matrix_rank(v[:, :2].astype(float) - v[0, :2]) < 2:
-            return None
-        raise
-    tri=v[faces]; dist=np.max(np.linalg.norm(tri-np.roll(tri,1,axis=1),axis=2),axis=1)
-    faces=faces[dist<max(voxel*12,2.0)]
-    m=o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(v),o3d.utility.Vector3iVector(faces)); m.remove_unreferenced_vertices()
-    return m
-
-
-class NeuralMesher:
-    def __init__(self, mode, device):
-        self.mode=mode; self.device=device; self.model=None
-        if mode=='NKSR':
-            import torch, nksr
-            if device=='cuda' and not torch.cuda.is_available(): raise RuntimeError('CUDA not available in worker; run GPU probe or select CPU (slow).')
-            self.torch=torch; self.nksr=nksr; self.model=nksr.Reconstructor(torch.device(device))
-
-    def mesh(self, pts, voxel):
-        import open3d as o3d
-        cloud=o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts.astype(float)))
-        cloud.estimate_normals(o3d.geometry.KDTreeSearchParamHybrid(radius=max(voxel*5,.25),max_nn=40))
-        try: cloud.orient_normals_consistent_tangent_plane(min(30,len(pts)-1))
-        except RuntimeError as err: log(f'Warning: normal orientation incomplete: {err}')
-        if self.mode=='NKSR':
-            # Points are locally centered; no map-scale precision loss.
-            offset=pts.mean(0); xyz=self.torch.as_tensor(pts-offset,device=self.device,dtype=self.torch.float32)
-            normals=self.torch.as_tensor(np.asarray(cloud.normals).copy(),device=self.device,dtype=self.torch.float32)
-            field=self.model.reconstruct(xyz,normals,voxel_size=voxel)
-            result=field.extract_dual_mesh(mise_iter=1)
-            verts=result.v.detach().cpu().numpy()+offset; faces=result.f.detach().cpu().numpy()
-            mesh=o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(verts),o3d.utility.Vector3iVector(faces))
-            del xyz,normals,result,field
-            if self.device=='cuda': self.torch.cuda.empty_cache()
-        else:
-            extent=max(np.ptp(pts,axis=0)); depth=int(np.clip(np.ceil(np.log2(max(extent/voxel,16))),5,10))
-            mesh,density=o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(cloud,depth=depth,n_threads=4)
-            mesh.remove_vertices_by_mask(np.asarray(density)<np.quantile(density,.06))
-        return mesh
-
-
-def trim_mesh(mesh, pts, key, size, max_gap):
-    """Drop triangles far from measured data, then assign by centroid to tile.
-    This avoids overlap drawing and most unsupported sheets, not a watertight seam guarantee.
-    """
-    from scipy.spatial import cKDTree
-    v=np.asarray(mesh.vertices); f=np.asarray(mesh.triangles)
-    if not len(f): return mesh
-    centers=v[f].mean(1); ix=tile_indices(centers,size)
-    valid=(ix[:,0]==key[0])&(ix[:,1]==key[1])
-    tree=cKDTree(pts); dist=tree.query(centers,workers=4)[0]
-    # Centroid may be farther from samples on wide flat faces; threshold tuned by user.
-    valid &= dist<=max_gap
-    mesh.remove_triangles_by_mask(~valid); mesh.remove_unreferenced_vertices()
-    mesh.remove_degenerate_triangles(); mesh.remove_duplicated_triangles(); mesh.remove_duplicated_vertices(); return mesh
-
-
-def atlas_export(exporter, base, mesh, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, lod=False):
-    import xatlas
+def atlas_export(exporter, base, geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, lod=False):
     from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
-    v=np.asarray(mesh.vertices,dtype=np.float32); f=np.asarray(mesh.triangles,dtype=np.uint32)
-    vm,tri,uv=xatlas.parametrize(v,f)
-    verts=v[vm]; tri=np.asarray(tri).reshape(-1,3)
+    verts, tri, uv = geometry
     positions,valid,normals=raster_surface(verts,tri,uv,texture_size,return_normals=True)
     if not valid.any(): raise RuntimeError('Texture atlas rasterization yielded no valid texels')
     flat=positions[valid]; colors=np.full((len(flat),3),.55,np.float32); photo_coverage=0.0; ortho_coverage=0.0
@@ -218,9 +144,10 @@ def main(args):
         if args.photos:
             from registered_photos import PhotoProjector
             projector=PhotoProjector(args.photos)
-        model = None
         with (tempfile.TemporaryDirectory(prefix='campus-spool-', dir=out) as directory,
-              SceneExporter(out, Path(directory), args.output_mode) as exporter):
+              SceneExporter(out, Path(directory), args.output_mode) as exporter,
+              geometry_session(args, Path(directory)) as build):
+            manifest['worker_python'] = platform.python_version()
             spool=Path(directory); origin,keys,count,has_rgb,crs=load_tiles(source,spool,args.tile_size,args.voxel,args.max_points)
             if args.orthophoto:
                 from orthophoto import OrthophotoProjector
@@ -257,41 +184,27 @@ def main(args):
                         if len(points)<50: continue
                         stem=f'tile_{key[0]}_{key[1]}_{name}_{inst:03d}'; base=out/stem
                         try:
-                            if label == 1:
-                                mesh = ground_mesh(points, max(.1, args.voxel))
-                                if mesh is None:
-                                    manifest['warnings'].append(f'{stem}: insufficient non-collinear ground samples')
-                                    continue
-                            else:
-                                if model is None:
-                                    model = NeuralMesher(args.method, args.device)
-                                mesh = model.mesh(points, args.voxel)
-                            mesh=trim_mesh(mesh,points,key,args.tile_size,max(args.max_gap,args.voxel*3))
+                            levels = build(points, key, label == 1)
                         except Exception as e:
-                            raise RuntimeError(f'{stem}: reconstruction failed; try larger voxel/less dense tile or smaller points cap: {e}') from e
-                        if len(mesh.triangles)<4: continue
-                        if len(mesh.triangles)>args.triangle_budget:
-                            mesh=mesh.simplify_quadric_decimation(args.triangle_budget)
-                        mesh.remove_degenerate_triangles(); mesh.remove_unreferenced_vertices()
-                        if len(mesh.triangles) < 4:
+                            raise RuntimeError(f'{stem}: reconstruction failed: {e}') from e
+                        if levels is None:
+                            manifest['warnings'].append(f'{stem}: insufficient non-collinear ground samples')
+                            continue
+                        if not levels:
                             continue
                         support = (pts, rgb[ix], rv[ix], origin)
                         projection = (projector, q, ortho, max(args.max_gap, args.voxel * 4))
-                        stat = atlas_export(exporter, base, mesh, *support, args.texture_size, *projection)
+                        stat = atlas_export(exporter, base, levels.pop(0), *support, args.texture_size, *projection)
                         entry = {'name': stem, 'class': name, 'tile': list(key),
                                  'reconstruction': 'Delaunay' if label == 1 else args.method,
                                  **stat, 'lods': []}
-                        if args.lods:
-                            for lod,ratio in [(1,.5),(2,.15)]:
-                                target=max(4,int(len(mesh.triangles)*ratio)); low=mesh.simplify_quadric_decimation(target)
-                                low.remove_degenerate_triangles(); low.remove_unreferenced_vertices()
-                                if len(low.triangles)<4: continue
-                                b = out / f'{stem}_LOD{lod}'
-                                resolution = max(256, args.texture_size // (2 ** lod))
-                                stat2 = atlas_export(exporter, b, low, *support, resolution, *projection, lod=True)
-                                entry['lods'].append({'level':lod,**stat2})
+                        for lod, geometry in levels.items():
+                            b = out / f'{stem}_LOD{lod}'
+                            resolution = max(256, args.texture_size // (2 ** lod))
+                            stat2 = atlas_export(exporter, b, geometry, *support, resolution, *projection, lod=True)
+                            entry['lods'].append({'level':lod, **stat2})
                         manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
-                        del mesh; gc.collect()
+                        del levels; gc.collect()
             meshed = {tuple(asset['tile']) for asset in manifest['assets']}
             missing = [key for key in keys if key not in meshed]
             manifest['tiles_without_mesh'] = missing

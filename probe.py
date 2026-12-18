@@ -1,8 +1,19 @@
-import argparse, importlib, sys
-p=argparse.ArgumentParser(); p.add_argument('--require-ai',action='store_true'); a=p.parse_args()
-print('Python:',sys.executable)
+import argparse, importlib, subprocess, sys
+p=argparse.ArgumentParser(); p.add_argument('--geometry', action='store_true'); p.add_argument('--require-ai',action='store_true'); a=p.parse_args()
+print('Python:', sys.version.split()[0], sys.executable, flush=True)
+if sys.version_info >= (3, 14) and not (a.geometry or a.require_ai):
+    from geometry_session import helper_python
+    subprocess.run([str(helper_python()), '-E', '-s', '-X', 'utf8', __file__, '--geometry'], check=True)
+    geometry = []
+else:
+    geometry = ['open3d', 'xatlas']
 failed=[]
-for m in ['numpy','scipy','laspy','open3d','PIL','xatlas','trimesh','rasterio','pyproj']+(['torch','nksr'] if a.require_ai else []):
+modules = ['numpy', 'scipy'] + geometry
+if not a.geometry:
+    modules.extend(['laspy', 'lazrs', 'PIL', 'trimesh', 'rasterio', 'pyproj'])
+if a.require_ai:
+    modules.extend(['torch', 'nksr'])
+for m in modules:
     try:
         pkg=importlib.import_module(m); print(m,'OK',getattr(pkg,'__version__',''))
     except Exception as e: print(m,'FAILED',repr(e)); failed.append(m)

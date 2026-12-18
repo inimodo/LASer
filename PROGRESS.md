@@ -4,6 +4,7 @@
 
 ## Implemented
 
+- Moved the native Windows worker to CPython 3.15.3 x64. Setup installs a private CPython 3.13.18 environment for Open3D and xatlas, which lack 3.15 Windows wheels. The WSL2 AI setup retains its separate dependencies.
 - Added a Windows installer, drag-and-drop launcher, native ComfyUI defaults and automatic discovery of the worker and Blender. Explicit NKSR prompts remain available through WSL2.
 - Added `scene-blend` via background Blender and `scene-unity` with a Unity scene, serialized meshes, Built-in materials, PNGs and metadata. The existing `all` mode retains its GLB/OBJ behavior.
 - Added the LASer logo and condensed the README. Extended instructions live in [the guide](docs/guide.md).
@@ -14,10 +15,10 @@
 
 ## Verification
 
-- [Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50192341627) passed the installer, worker and ComfyUI bridge test step, and the launcher smoke test. The launcher converted a synthetic LAS to a Unity scene and the check verified the manifest, mesh count and scene path.
-- Linux tests cover Windows routing and paths with simulated Windows settings. A Windows x64 Python 3.11 dependency dry run resolved 71 binary packages. Native Windows 11 desktop testing is still needed.
+- [Previous Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50192341627) passed the installer, worker and ComfyUI bridge test step, and the launcher smoke test. The launcher converted a synthetic LAS to a Unity scene and the check verified the manifest, mesh count and scene path.
+- Linux tests cover Windows routing and paths with simulated Windows settings. Native Windows 11 desktop testing is still needed.
 - Both native exports ran on synthetic terrain and building data. Blender 4.3.2 reopened the packed file with two meshes, 19,998 triangles and two 512 px textures. UnityParser read both GameObjects and their mesh and material documents. Unity Editor import remains unverified.
-- All 23 automated tests passed locally on Linux with no skips. Coverage includes all eight modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
+- All 23 tests passed on Linux with CPython 3.15.3 and the private geometry helper, and again using the older in-process 3.12 environment. Coverage includes all eight modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
 - Python compilation, worker dependency checks and both setup scripts' shell syntax passed. Terrain-only scans skip initialization of the optional neural mesher. The manifest identifies the reconstruction used per object.
 - Isolated Linux Python 3.12 worker imports passed. A 67,584-point synthetic RGB LAS produced textured terrain and building meshes with CPU Poisson and terrain triangulation. Both scene formats reopened with matching bounds. Khronos validation found zero errors or warnings across seven GLBs including LODs.
 

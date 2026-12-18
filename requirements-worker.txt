@@ -1,11 +1,9 @@
-# Install in the isolated worker environment, NOT ComfyUI's interpreter.
-numpy>=1.24,<2
-scipy>=1.11
-laspy[lazrs]>=2.5
-open3d>=0.18,<0.21
-Pillow>=10
-xatlas>=0.0.9
+# Native Windows worker. See setup_windows.cmd for the geometry helper.
+numpy>=2.5,<3
+scipy>=1.18
+laspy==2.7.0
+lazrs==0.9.0
+Pillow>=12
 trimesh>=4
-
-pyproj>=3.5
-rasterio>=1.3
+pyproj>=3.8
+rasterio>=1.5.2
