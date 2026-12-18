@@ -8,17 +8,17 @@
 - Added a Windows installer, drag-and-drop launcher, native ComfyUI defaults and automatic discovery of the worker and Blender. Explicit NKSR prompts remain available through WSL2.
 - Added `scene-blend` via background Blender and `scene-unity` with a Unity scene, serialized meshes, Built-in materials, PNGs and metadata. The existing `all` mode retains its GLB/OBJ behavior.
 - Added the LASer logo and condensed the README. Extended instructions live in [the guide](docs/guide.md).
-- Added the compact LASerScene ComfyUI node and matching UI/API examples. Kept CampusRebuild for advanced settings, orthophotos and registered photographs.
-- Full-scan GLB with embedded textures is the new starting point. OBJ with MTL/PNG, individual assets and combined exports are selectable. Combined scenes stream named LOD0 objects to disk; optional lower-detail files stay separate.
+- The main ComfyUI example now has six independently cached stages for runtime checks, scan metadata, tiles and classes, UV meshes, textures and export. Each has a report, a revision control and worker logs. Tiles and textures include image previews. Intermediate arrays remain on disk until the corresponding cache entries are released.
+- The example selects native Poisson and Blender output. The launcher defaults to GLB. The compact LASerScene and advanced CampusRebuild examples remain available. Explicit NKSR selection checks WSL2 before loading the scan and reports distribution errors with Windows recovery steps.
 - The worker streams LAS/LAZ, uses a shared local origin and records transforms, selected tiles, output files, vegetation and coverage in the manifest.
 - LAS classes, optional RandLA-Net segmentation, terrain triangulation, NKSR and explicit Poisson reconstruction are supported. Images are optional.
 
 ## Verification
 
-- [Windows Server 2025 CI on Python 3.15.3](https://github.com/inimodo/LASer/actions/runs/50194162354) passed the installer, worker and ComfyUI bridge test step, and the launcher smoke test. The launcher converted a synthetic LAS to a Unity scene and the check verified the Python 3.15.3 version in the manifest, mesh count and scene path.
-- Linux tests cover Windows routing and paths with simulated Windows settings. Native Windows 11 desktop testing is still needed.
-- Both native exports ran on synthetic terrain and building data. Blender 4.3.2 reopened the packed file with two meshes, 19,998 triangles and two 512 px textures. UnityParser read both GameObjects and their mesh and material documents. Unity Editor import remains unverified.
-- All 23 tests passed on Linux with CPython 3.15.3 and the private geometry helper, and again using the older in-process 3.12 environment. Coverage includes all eight modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
+- ComfyUI 0.49.0 ran the staged API graph offline on Linux with a 67,584-point synthetic LAS, CPU Poisson and the Python 3.15.3 worker. A partial run stopped at the tile report. A Blender export reused those tiles and Unity reused the mesh and texture caches. A deliberate missing-CRS error stopped at baking. Retrying with a new texture size produced GLB without remeshing. Incrementing mesh revision and selecting its report rebuilt only the mesh stage.
+- Blender 4.3.2 reopened the staged scene with terrain, a building and two packed textures. The Unity scene contained two GameObjects. Earlier UnityParser checks read serialized mesh and material documents. Unity Editor import remains unverified.
+- All 27 tests passed locally on Linux with Python 3.15.3 and the private geometry helper. They cover graph links and defaults, a simulated Windows WSL startup failure, scan change detection, stage retries, previews, cache cleanup, re-export, legacy workflows, all eight formats and a LAZ CLI run with CRS and sparse edge reporting.
+- [Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50194162354) verified the previous native installer, worker and Unity launcher. The staged graph awaits its Windows CI run.
 - Python compilation, worker dependency checks and both setup scripts' shell syntax passed. Terrain-only scans skip initialization of the optional neural mesher. The manifest identifies the reconstruction used per object.
 - A 67,584-point RGB LAZ ran on Python 3.15.3 with CPU Poisson and terrain triangulation. OBJ and GLB positions, UVs and textures matched. All seven GLBs including LODs passed Khronos validation with zero warnings or errors. A second run projected a synthetic GeoTIFF and Blender reopened both textured objects.
 

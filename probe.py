@@ -25,4 +25,7 @@ if a.require_ai and 'torch' not in failed:
         try: print('GPU computation:',(torch.ones(8,device='cuda')*2).sum().item())
         except Exception as e: print('GPU operation failed:',repr(e)); failed.append('GPU')
     else: failed.append('CUDA')
+if not failed and not a.geometry and not a.require_ai:
+    from scene_export import find_blender
+    print('Blender:', find_blender() or 'not detected (GLB available)')
 if failed: sys.exit('Missing or incompatible: '+', '.join(failed))

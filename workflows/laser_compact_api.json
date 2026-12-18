@@ -1,0 +1,11 @@
+{
+  "1": {
+    "class_type": "LASerScene",
+    "inputs": {
+      "scan_path": "C:/campus/scan.las",
+      "output_mode": "scene-glb",
+      "method": "Poisson",
+      "worker_python": ""
+    }
+  }
+}

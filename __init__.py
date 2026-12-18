@@ -1,35 +1,8 @@
 """ComfyUI front end. Heavy dependencies live in a separate worker process."""
 from pathlib import Path
-import json, os, subprocess, uuid
-
-ROOT=Path(__file__).resolve().parent
-OUTPUT_MODES = ['scene-glb', 'scene-obj', 'scene-blend', 'scene-unity', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
-
-
-def _native_worker():
-    if os.name == 'nt':
-        root = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
-        installed = root / 'LASer' / 'worker-3.15.3' / 'Scripts' / 'python.exe'
-        return installed
-    return Path.home() / 'campus-env' / 'bin' / 'python'
-
-
-def _compact_worker_mode(method, worker_python):
-    # Keep existing compact prompts with an explicit WSL interpreter working.
-    if os.name == 'nt' and (worker_python.startswith('/') or (method == 'NKSR' and not worker_python)):
-        return 'WSL2'
-    return 'native'
-
-
-def _wsl_prefix(distro):
-    return ['wsl.exe','-d',distro,'--exec']
-
-
-def _wslpath(value,distro):
-    if not value: return ''
-    if str(value).startswith('/'): return str(value)
-    value=str(Path(value).resolve())
-    return subprocess.check_output(_wsl_prefix(distro)+['wslpath','-a','-u',value],text=True,encoding='utf-8').strip()
+import json, uuid
+from .bridge import ROOT, OUTPUT_MODES, _compact_worker_mode, interpreter, run_logged, wslpath
+from .workflow_nodes import STAGES
 
 
 class CampusRebuild:
@@ -84,23 +57,8 @@ class CampusRebuild:
         out=root.resolve()/f'run_{uuid.uuid4().hex[:8]}'
         out.parent.mkdir(parents=True,exist_ok=True)
         wsl=worker_mode=='WSL2'
-        if wsl and os.name!='nt': raise RuntimeError('WSL2 worker mode is for Windows-hosted ComfyUI. Select native otherwise.')
-        def path(v): return _wslpath(v,wsl_distro) if wsl else str(Path(v).expanduser().resolve()) if v else ''
-        cmd=_wsl_prefix(wsl_distro) if wsl else []
-        if not worker_python.strip():
-            if wsl:
-                home = subprocess.check_output(cmd + ['printenv', 'HOME'], text=True).strip()
-                worker_python = home + '/campus-env/bin/python'
-            else:
-                worker_python = str(_native_worker())
-                if not Path(worker_python).is_file():
-                    hint = 'Run setup_windows.cmd or set worker_python.' if os.name == 'nt' else 'Set worker_python.'
-                    raise FileNotFoundError(f'No worker at {worker_python}. {hint}')
-        # No shell string interpolation: paths with spaces remain single arguments.
-        cmd.append(worker_python)
-        if not wsl:
-            # Ignore Python configuration inherited from portable ComfyUI.
-            cmd.extend(['-E', '-s', '-X', 'utf8'])
+        def path(v): return wslpath(v,wsl_distro) if wsl else str(Path(v).expanduser().resolve()) if v else ''
+        cmd = interpreter(worker_python, wsl_distro if wsl else None)
         cmd += [path(ROOT/'worker.py'),'--scan',path(scan),'--output',path(out),'--method',method,'--device',device,'--segmentation',segmentation,'--tile-size',str(tile_size_m),'--overlap',str(overlap_m),'--voxel',str(voxel_m),'--max-points',str(max_points_per_tile),'--triangle-budget',str(triangle_budget),'--max-gap',str(max_gap_m),'--texture-size',texture_size,'--vegetation',vegetation,'--preview-tiles',str(preview_tiles)]
         cmd.extend(['--output-mode', output_mode])
         if generate_lods: cmd.append('--lods')
@@ -108,19 +66,7 @@ class CampusRebuild:
         if lidar_crs_override: cmd.extend(['--lidar-crs',lidar_crs_override])
         if registered_photo_manifest: cmd.extend(['--photos',path(registered_photo_manifest)])
         if segmentation=='RandLA-Net': cmd.extend(['--seg-python',segmentation_python,'--seg-config',path(segmentation_config),'--seg-checkpoint',path(segmentation_checkpoint)])
-        print('[CampusRebuild] Starting local worker; progress appears in this console.',flush=True)
-        proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace')
-        try:
-            for line in proc.stdout:
-                print('[CampusRebuild] '+line.rstrip(),flush=True)
-                try:
-                    import comfy.model_management
-                    comfy.model_management.throw_exception_if_processing_interrupted()
-                except ImportError: pass
-            if proc.wait()!=0: raise RuntimeError(f'CampusRebuild worker exited with code {proc.returncode}. See console and partial manifest: {out}')
-        finally:
-            if proc.poll() is None: proc.terminate(); proc.wait()
-            proc.stdout.close()
+        run_logged('legacy', cmd)
         manifest=out/'manifest.json'
         if not manifest.is_file(): raise RuntimeError('Worker returned without manifest')
         result=json.loads(manifest.read_text(encoding='utf-8'))
@@ -164,3 +110,8 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     'CampusRebuild': 'CampusRebuild • LAS/LAZ → Meshes (Advanced)',
     'LASerScene': 'LASer • LAS/LAZ → Scene',
 }
+
+
+for cls in STAGES:
+    NODE_CLASS_MAPPINGS[cls.__name__] = cls
+    NODE_DISPLAY_NAME_MAPPINGS[cls.__name__] = cls.TITLE

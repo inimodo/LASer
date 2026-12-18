@@ -12,14 +12,18 @@ from geometry_session import geometry_session
 def log(msg): print(msg,flush=True)
 
 
-def load_tiles(source, spool, tile_size, voxel, max_points):
+def inspect_scan(source):
     import laspy
     paths=sorted(p for p in source.rglob('*') if p.is_file() and p.suffix.lower() in ('.las', '.laz')) if source.is_dir() else [source]
     if not paths: raise FileNotFoundError('No LAS/LAZ files found')
     boxes=[]; crs_values=[]; has_rgb=False
+    count = 0
     for p in paths:
         with laspy.open(p) as fh:
             h=fh.header; boxes.append((h.mins,h.maxs))
+            count += h.point_count
+            if {'red', 'green', 'blue'} <= set(h.point_format.dimension_names):
+                has_rgb = True
             try:
                 crs=h.parse_crs(); crs_values.append(str(crs) if crs else None)
                 if crs and crs.is_geographic: raise ValueError('LAS must be projected into metric coordinates, not longitude/latitude')
@@ -29,6 +33,12 @@ def load_tiles(source, spool, tile_size, voxel, max_points):
             except Exception: crs_values.append(None)
     if len(set(v for v in crs_values if v is not None))>1: raise ValueError('Input LAS files have differing CRS; reproject to one CRS first')
     origin=np.floor(np.min([b[0] for b in boxes],axis=0)).astype(float)
+    return paths, origin, crs_values[0], count, has_rgb, np.max([b[1] for b in boxes], axis=0)
+
+
+def load_tiles(source, spool, tile_size, voxel, max_points):
+    import laspy
+    paths, origin, crs, _, has_rgb, _ = inspect_scan(source)
     count=0; serial=0; keys=set()
     for p in paths:
         log(f'Reading {p.name}')
@@ -57,7 +67,7 @@ def load_tiles(source, spool, tile_size, voxel, max_points):
                     folder=spool/f'{key[0]}_{key[1]}'; folder.mkdir(exist_ok=True)
                     np.savez(folder/f'{serial:08}.npz',xyz=q.astype(np.float32),rgb=r,cls=c,rgb_valid=rv)
                 serial+=1
-    return origin, sorted(keys), count, has_rgb, crs_values[0] if crs_values else None
+    return origin, sorted(keys), count, has_rgb, crs
 
 
 def get_tile(spool,key,size,overlap,voxel,limit):
@@ -98,7 +108,7 @@ def clusters(points, cell_size=1.0, minimum=100):
     if small: yield np.concatenate(small)
 
 
-def atlas_export(exporter, base, geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, lod=False):
+def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7):
     from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
@@ -117,8 +127,59 @@ def atlas_export(exporter, base, geometry, support, support_rgb, support_valid, 
     # Pad the gutters using nearest valid texel to avoid black seams at mip levels.
     _,indices=distance_transform_edt(~valid,return_indices=True)
     img=img[tuple(indices)]
-    files = exporter.add(base, verts, tri, uv, Image.fromarray(img), lod=lod)
-    return {**files, 'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size}
+    return Image.fromarray(img), {'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size}
+
+
+def atlas_export(exporter, base, geometry, *args, lod=False):
+    image, stats = bake_texture(geometry, *args)
+    files = exporter.add(base, *geometry, image, lod=lod)
+    return {**files, **stats}
+
+
+def mesh_parts(args, key, q, labels, build, manifest):
+    """Yield named UV meshes and indices of their measured support points."""
+    groups=[(0,'unclassified'),(1,'terrain'),(2,'building'),(3,'vegetation'),(4,'prop')]
+    for label,name in groups:
+        ids=np.flatnonzero(labels==label)
+        if len(ids)<50: continue
+        segments=clusters(q[ids], max(.65,args.voxel*4),100) if label in (2,3,4) else [np.arange(len(ids))]
+        for inst,sub in enumerate(segments,1):
+            ix=ids[sub]; pts=q[ix]
+            if len(pts)<50: continue
+            # Keep vegetation as placement metadata instead of reconstructing expensive leaves.
+            if label==3 and args.vegetation=='instances':
+                center=pts.mean(0)
+                if tuple(tile_indices(center[None,:],args.tile_size)[0])==key:
+                    manifest['vegetation_instances'].append({'center_xyz':center.tolist(),'bbox_min':pts.min(0).tolist(),'bbox_max':pts.max(0).tolist(),'point_count':len(pts)})
+                continue
+            points,=spatial_sample(pts,args.voxel,args.max_points)
+            if len(points)<50: continue
+            stem=f'tile_{key[0]}_{key[1]}_{name}_{inst:03d}'
+            try:
+                levels = build(points, key, label == 1)
+            except Exception as e:
+                raise RuntimeError(f'{stem}: reconstruction failed: {e}') from e
+            if levels is None:
+                manifest['warnings'].append(f'{stem}: insufficient non-collinear ground samples')
+                continue
+            if not levels:
+                continue
+            yield stem, name, ix, levels
+
+
+def check_coverage(keys, manifest):
+    meshed = {tuple(asset['tile']) for asset in manifest['assets']}
+    missing = [key for key in keys if key not in meshed]
+    manifest['tiles_without_mesh'] = missing
+    if missing:
+        manifest['warnings'].append(
+            f'{len(missing)} selected tile(s) produced no mesh. Check density, class labels, '
+            'voxel size and vegetation mode. Instance placements are metadata only.')
+    for warning in manifest['warnings']:
+        log(f'Warning: {warning}')
+    if not meshed:
+        raise RuntimeError('No mesh assets produced. Check density, class labels, voxel size and vegetation mode.')
+
 
 
 def main(args):
@@ -166,56 +227,23 @@ def main(args):
                 if args.segmentation=='RandLA-Net':
                     from segmentation import classify_external
                     labels=classify_external(q,rgb,rv,labels,args.seg_python,args.seg_config,args.seg_checkpoint,spool)
-                groups=[(0,'unclassified'),(1,'terrain'),(2,'building'),(3,'vegetation'),(4,'prop')]
-                for label,name in groups:
-                    ids=np.flatnonzero(labels==label)
-                    if len(ids)<50: continue
-                    segments=clusters(q[ids], max(.65,args.voxel*4),100) if label in (2,3,4) else [np.arange(len(ids))]
-                    for inst,sub in enumerate(segments,1):
-                        ix=ids[sub]; pts=q[ix]
-                        if len(pts)<50: continue
-                        # Keep vegetation as placement metadata instead of reconstructing expensive leaves.
-                        if label==3 and args.vegetation=='instances':
-                            center=pts.mean(0)
-                            if tuple(tile_indices(center[None,:],args.tile_size)[0])==key:
-                                manifest['vegetation_instances'].append({'center_xyz':center.tolist(),'bbox_min':pts.min(0).tolist(),'bbox_max':pts.max(0).tolist(),'point_count':len(pts)})
-                            continue
-                        points,=spatial_sample(pts,args.voxel,args.max_points)
-                        if len(points)<50: continue
-                        stem=f'tile_{key[0]}_{key[1]}_{name}_{inst:03d}'; base=out/stem
-                        try:
-                            levels = build(points, key, label == 1)
-                        except Exception as e:
-                            raise RuntimeError(f'{stem}: reconstruction failed: {e}') from e
-                        if levels is None:
-                            manifest['warnings'].append(f'{stem}: insufficient non-collinear ground samples')
-                            continue
-                        if not levels:
-                            continue
-                        support = (pts, rgb[ix], rv[ix], origin)
-                        projection = (projector, q, ortho, max(args.max_gap, args.voxel * 4))
-                        stat = atlas_export(exporter, base, levels.pop(0), *support, args.texture_size, *projection)
-                        entry = {'name': stem, 'class': name, 'tile': list(key),
-                                 'reconstruction': 'Delaunay' if label == 1 else args.method,
-                                 **stat, 'lods': []}
-                        for lod, geometry in levels.items():
-                            b = out / f'{stem}_LOD{lod}'
-                            resolution = max(256, args.texture_size // (2 ** lod))
-                            stat2 = atlas_export(exporter, b, geometry, *support, resolution, *projection, lod=True)
-                            entry['lods'].append({'level':lod, **stat2})
-                        manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
-                        del levels; gc.collect()
-            meshed = {tuple(asset['tile']) for asset in manifest['assets']}
-            missing = [key for key in keys if key not in meshed]
-            manifest['tiles_without_mesh'] = missing
-            if missing:
-                manifest['warnings'].append(
-                    f'{len(missing)} selected tile(s) produced no mesh. Check density, class labels, '
-                    'voxel size and vegetation mode. Instance placements are metadata only.')
-            for warning in manifest['warnings']:
-                log(f'Warning: {warning}')
-            if not meshed:
-                raise RuntimeError('No mesh assets produced. Check manifest warnings and scan parameters.')
+                for stem, name, ix, levels in mesh_parts(args, key, q, labels, build, manifest):
+                    base = out / stem
+                    pts = q[ix]
+                    support = (pts, rgb[ix], rv[ix], origin)
+                    projection = (projector, q, ortho, max(args.max_gap, args.voxel * 4))
+                    stat = atlas_export(exporter, base, levels.pop(0), *support, args.texture_size, *projection)
+                    entry = {'name': stem, 'class': name, 'tile': list(key),
+                             'reconstruction': 'Delaunay' if name == 'terrain' else args.method,
+                             **stat, 'lods': []}
+                    for lod, geometry in levels.items():
+                        b = out / f'{stem}_LOD{lod}'
+                        resolution = max(256, args.texture_size // (2 ** lod))
+                        stat2 = atlas_export(exporter, b, geometry, *support, resolution, *projection, lod=True)
+                        entry['lods'].append({'level':lod, **stat2})
+                    manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
+                    del levels; gc.collect()
+            check_coverage(keys, manifest)
             manifest['scenes'] = exporter.finish()
             if 'unity' in manifest['scenes']:
                 manifest['unity_from_local_xyz'] = ['x', 'z', 'y']

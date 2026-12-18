@@ -47,11 +47,10 @@ class TestCore(unittest.TestCase):
             col,valid=PhotoProjector(p/'c.json').colors(pts,pts,np.zeros(3),np.full((2,3),.5))
             self.assertTrue(valid[0]); self.assertFalse(valid[1]); np.testing.assert_array_equal(col[0],[1,0,0]); np.testing.assert_array_equal(col[1],[.5,.5,.5])
     def test_workflow_inputs(self):
-        import importlib.util
-        spec=importlib.util.spec_from_file_location('campus_node',ROOT/'__init__.py'); node=importlib.util.module_from_spec(spec); spec.loader.exec_module(node)
+        from comfy_loader import node
         from scene_export import MODES
         self.assertEqual(node.OUTPUT_MODES, list(MODES))
-        for stem in ('campus_rebuild', 'laser_scene'):
+        for stem in ('campus_rebuild', 'laser_compact'):
             wf = json.loads((ROOT / f'workflows/{stem}.json').read_text())['nodes'][0]
             api = json.loads((ROOT / f'workflows/{stem}_api.json').read_text())['1']
             cls = node.NODE_CLASS_MAPPINGS[api['class_type']]

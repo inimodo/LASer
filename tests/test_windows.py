@@ -1,5 +1,4 @@
 """Platform selection without overriding pathlib's view of the test host."""
-import importlib.util
 import os
 from pathlib import Path
 import sys
@@ -13,14 +12,12 @@ sys.path.insert(0, str(ROOT))
 import scene_export
 import worker
 
-spec = importlib.util.spec_from_file_location('laser_node', ROOT / '__init__.py')
-node = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(node)
+from comfy_loader import node
 
 
 class TestWindows(unittest.TestCase):
     def test_worker_selection(self):
-        with patch.object(node, 'os', types.SimpleNamespace(name='nt')):
+        with patch.object(node.bridge, 'os', types.SimpleNamespace(name='nt')):
             mode = node._compact_worker_mode
             self.assertEqual(mode('Poisson', ''), 'native')
             self.assertEqual(mode('Poisson', r'C:\User Files\Scripts\python.exe'), 'native')
@@ -34,8 +31,8 @@ class TestWindows(unittest.TestCase):
             installed = root / 'LASer' / 'worker-3.15.3' / 'Scripts' / 'python.exe'
             installed.parent.mkdir(parents=True)
             installed.touch()
-            with patch.object(node, 'os', win):
-                self.assertEqual(node._native_worker(), installed)
+            with patch.object(node.bridge, 'os', win):
+                self.assertEqual(node.bridge._native_worker(), installed)
 
     def test_cli_preserves_explicit_ai(self):
         with patch.object(worker, 'os', types.SimpleNamespace(name='nt')):

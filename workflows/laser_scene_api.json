@@ -1,11 +1,133 @@
 {
   "1": {
-    "class_type": "LASerScene",
+    "class_type": "LASerRuntime",
     "inputs": {
+      "backend": "Poisson (native CPU)",
+      "worker_python": "",
+      "wsl_distro": "Ubuntu",
+      "wsl_python": "",
+      "revision": 0
+    }
+  },
+  "7": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "1",
+        1
+      ]
+    }
+  },
+  "2": {
+    "class_type": "LASerScan",
+    "inputs": {
+      "runtime": [
+        "1",
+        0
+      ],
       "scan_path": "C:/campus/scan.las",
-      "output_mode": "scene-glb",
-      "method": "Poisson",
-      "worker_python": ""
+      "revision": 0
+    }
+  },
+  "8": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "2",
+        1
+      ]
+    }
+  },
+  "3": {
+    "class_type": "LASerTiles",
+    "inputs": {
+      "scan": [
+        "2",
+        0
+      ],
+      "tile_size_m": 30,
+      "overlap_m": 2,
+      "voxel_m": 0.12,
+      "max_points_per_tile": 400000,
+      "segmentation": "LAS classification",
+      "preview_tiles": 0,
+      "revision": 0
+    }
+  },
+  "9": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "3",
+        1
+      ]
+    }
+  },
+  "4": {
+    "class_type": "LASerMesh",
+    "inputs": {
+      "tiles": [
+        "3",
+        0
+      ],
+      "triangle_budget": 40000,
+      "max_gap_m": 0.7,
+      "vegetation": "mesh",
+      "generate_lods": false,
+      "revision": 0
+    }
+  },
+  "10": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "4",
+        1
+      ]
+    }
+  },
+  "5": {
+    "class_type": "LASerBake",
+    "inputs": {
+      "meshes": [
+        "4",
+        0
+      ],
+      "texture_size": "1024",
+      "orthophoto_geotiff": "",
+      "lidar_crs_override": "",
+      "registered_photo_manifest": "",
+      "revision": 0
+    }
+  },
+  "11": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "5",
+        1
+      ]
+    }
+  },
+  "6": {
+    "class_type": "LASerExport",
+    "inputs": {
+      "textured_scene": [
+        "5",
+        0
+      ],
+      "output_mode": "scene-blend",
+      "output_folder": "campus_rebuild",
+      "revision": 0
+    }
+  },
+  "12": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "6",
+        3
+      ]
     }
   }
 }

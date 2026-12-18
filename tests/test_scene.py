@@ -151,9 +151,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
     def test_scan_only_node(self):
         import laspy
         import trimesh
-        spec = importlib.util.spec_from_file_location('laser_node', ROOT / '__init__.py')
-        node = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(node)
+        from comfy_loader import node
         # Two disconnected patches, no RGB or imagery. Each occupies its own tile.
         scan = self.out / 'Gärten & two patches.LAS'
         header = laspy.LasHeader(point_format=0, version='1.2')
@@ -165,7 +163,7 @@ for name, x in [('house', 70), ('terrain', 0)]:
         las.z = np.repeat([100., 103.], x.size)
         las.classification = np.full(x.size * 2, 2, dtype=np.uint8)
         las.write(scan)
-        paths = types.SimpleNamespace(get_output_directory=lambda: str(self.out))
+        paths = types.SimpleNamespace(get_output_directory=lambda: str(self.out), get_temp_directory=lambda: str(self.spool))
         with patch.dict(sys.modules, folder_paths=paths):
             result = node.LASerScene().run(f'"{scan}"', 'scene-glb', 'Poisson', f'"{sys.executable}"')
         manifest, directory, scene = map(Path, result['result'])

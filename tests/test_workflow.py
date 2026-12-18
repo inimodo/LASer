@@ -1,0 +1,127 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+from comfy_loader import ROOT, node
+
+API = json.loads((ROOT / 'workflows/laser_scene_api.json').read_text(encoding='utf-8'))
+
+
+class TestGraph(unittest.TestCase):
+    def test_graph_matches_api_and_registered_types(self):
+        graph = json.loads((ROOT / 'workflows/laser_scene.json').read_text(encoding='utf-8'))
+        # ComfyUI's built-in notes are canvas-only and absent from API prompts.
+        nodes = {str(n['id']): n for n in graph['nodes'] if n['type'] != 'Note'}
+        self.assertEqual(set(nodes), set(API))
+        links = {link[0]: link[1:] for link in graph['links']}
+        self.assertEqual(len(links), 11)
+        for key, n in nodes.items():
+            entry = API[key]
+            self.assertEqual(n['type'], entry['class_type'])
+            if n['type'] != 'PreviewAny':
+                cls = node.NODE_CLASS_MAPPINGS[n['type']]
+                fields = cls.INPUT_TYPES()['required']
+                self.assertEqual(list(fields), list(entry['inputs']))
+                self.assertEqual(list(cls.RETURN_NAMES), [o['name'] for o in n['outputs']])
+                self.assertEqual(list(cls.RETURN_TYPES), [o['type'] for o in n['outputs']])
+                values = [v for v in entry['inputs'].values() if not isinstance(v, list)]
+                self.assertEqual(n['widgets_values'], values)
+            for slot, port in enumerate(n['inputs']):
+                src, idx = entry['inputs'][port['name']]
+                output = nodes[src]['outputs'][idx]
+                self.assertIn(port['link'], output['links'])
+                self.assertEqual(links[port['link']], [int(src), idx, int(key), slot, output['type']])
+                self.assertIn(port['type'], ('*', output['type']))
+        for i in range(1, 7):
+            source, idx = API[str(i + 6)]['inputs']['source']
+            self.assertEqual(source, str(i))
+            self.assertEqual(nodes[source]['outputs'][idx]['name'], 'report')
+
+    def test_reported_ubuntu_error_is_actionable(self):
+        failure = subprocess.CompletedProcess([], 1, b'', 'Ubuntu unavailable'.encode('utf-16-le'))
+        with tempfile.TemporaryDirectory() as td:
+            paths = types.SimpleNamespace(get_output_directory=lambda: td)
+            with (patch.dict(sys.modules, folder_paths=paths),
+                  patch.object(node.bridge, 'os', types.SimpleNamespace(name='nt')),
+                  patch.object(node.bridge.subprocess, 'run', return_value=failure) as call):
+                with self.assertRaisesRegex(RuntimeError, '(?s)Ubuntu unavailable.*Poisson.*wsl -l -v'):
+                    node.LASerScene().run(td, 'scene-blend', 'NKSR', '')
+                self.assertEqual(call.call_args.args[0], ['wsl.exe', '-d', 'Ubuntu', '--exec', 'printenv', 'HOME'])
+                log = Path(td) / 'runtime.log'
+                log.write_text('Python: 3.15.3 test-worker\n', encoding='utf-8')
+                with patch.object(node.workflow_nodes, 'run_logged', return_value=log) as probe:
+                    with self.assertRaisesRegex(RuntimeError, '(?s)NKSR check failed.*Ubuntu unavailable.*Runtime log:'):
+                        node.workflow_nodes.LASerRuntime().run('NKSR (WSL2 + CUDA)', sys.executable, 'Ubuntu', '')
+                    probe.assert_called_once()
+                    self.assertIn('wsl -l -v', log.read_text(encoding='utf-8'))
+
+    def test_scan_fingerprint(self):
+        cls = node.NODE_CLASS_MAPPINGS['LASerScan']
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / 'test.LAS'
+            path.write_bytes(b'old')
+            initial = cls.IS_CHANGED(td)
+            path.write_bytes(b'changed')
+            self.assertNotEqual(initial, cls.IS_CHANGED(td))
+
+    def test_stages_can_fail_retry_and_reexport(self):
+        import laspy
+        import numpy as np
+        import trimesh
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            paths = types.SimpleNamespace(get_temp_directory=lambda: str(root / 'temp'),
+                                          get_output_directory=lambda: str(root / 'out'))
+            source = root / 'Höhe 1.las'
+            scan = laspy.create(point_format=0)
+            x, y = np.meshgrid(np.arange(12) * .25, np.arange(12) * .25)
+            scan.x, scan.y, scan.z = x.ravel(), y.ravel(), np.zeros(x.size)
+            scan.classification = np.full(x.size, 2, np.uint8)
+            scan.write(source)
+            results = {}
+
+            def run(i, **overrides):
+                entry = API[str(i)]
+                args = {k: results[v[0]][v[1]] if isinstance(v, list) else v
+                        for k, v in entry['inputs'].items()}
+                args.update(overrides)
+                result = node.NODE_CLASS_MAPPINGS[entry['class_type']]().run(**args)
+                results[str(i)] = result['result']
+                log = Path(result['result'][-1].split('Log: ')[-1])
+                self.assertTrue(log.is_file())
+                return result
+
+            with (patch.dict(sys.modules, folder_paths=paths),
+                  patch.object(node.bridge, 'wsl_output', side_effect=AssertionError('unexpected WSL'))):
+                run(1, worker_python=sys.executable)
+                run(2, scan_path=f'"{source}"')
+                with self.assertRaisesRegex(RuntimeError, '(?s)tiles failed.*Overlap.*Log:'):
+                    run(3, overlap_m=5, tile_size_m=5)
+                tiles = run(3)
+                self.assertIn('Terrain: 144', tiles['result'][1])
+                self.assertIn('images', tiles['ui'])
+                run(4, generate_lods=True)
+                with self.assertRaisesRegex(RuntimeError, '(?s)bake failed.*CRS.*Log:'):
+                    run(5, orthophoto_geotiff='missing.tif')
+                baked = run(5, texture_size='256')
+                self.assertIn('images', baked['ui'])
+                manifest, folder, scene, report = run(6, output_mode='scene-glb')['result']
+                data = json.loads(Path(manifest).read_text())
+                self.assertEqual(data['status'], 'complete')
+                self.assertEqual(data['assets'][0]['reconstruction'], 'Delaunay')
+                self.assertEqual(data['tiles_without_mesh'], [])
+                self.assertEqual(len(data['assets'][0]['lods']), 2)
+                self.assertEqual(len(trimesh.load_scene(scene).geometry), 1)
+                _, folder2, scene2, _ = run(6, output_mode='scene-unity')['result']
+                self.assertNotEqual(folder, folder2)
+                self.assertTrue(Path(scene2).is_file() and Path(scene).is_file())
+                self.assertEqual(len(list((root / 'temp' / 'laser').glob('mesh-*.log'))), 1)
+            results.clear()
+            del tiles, baked
+            self.assertFalse(any(p.is_dir() for p in (root / 'temp' / 'laser').iterdir()))
+            self.assertTrue(Path(scene2).is_file())
