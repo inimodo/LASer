@@ -11,13 +11,34 @@
 .\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
 
-**ComfyUI** · Restart ComfyUI and drag [laser_scene.json](../workflows/laser_scene.json) into the canvas. Paste an absolute path into `scan_path` using Explorer's **Copy as path**. Set `output_mode`, keep `Poisson` and leave `worker_python` empty. Queue the prompt and check `ComfyUI\output\campus_rebuild\run_<id>\manifest.json` for the coordinate origin, objects, texture sources, tile counts and warnings. For native Windows, a blank worker path selects `%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe`. The manifest's `worker_python` field records the running version.
+## Run and debug the ComfyUI workflow
 
-**Upgrading** · Run `setup_windows.cmd` again. It installs alongside older workers, leaving their files untouched. Clear old interpreter overrides in saved prompts. Select `Poisson` for native CPU reconstruction. For an advanced prompt also select `worker_mode=native` and `device=cpu`. Existing workflows keep their selected method.
+Update the entire LASer folder in `ComfyUI\custom_nodes`, run `setup_windows.cmd` and restart ComfyUI. Drag a fresh [laser_scene.json](../workflows/laser_scene.json) onto the canvas. An existing saved graph keeps its original nodes and settings. If any LASer nodes are missing, confirm the new `workflow_nodes.py` is next to `__init__.py` and check the ComfyUI startup log. The six text panels use ComfyUI's built-in **Preview as Text**. The graph was tested with ComfyUI 0.49.0.
+
+| Stage | What to set | What to check in its report |
+|---|---|---|
+| 01 · Check workers | Use `Poisson (native CPU)` with `worker_python` blank. | Worker and helper Python versions, Blender location. A missing Blender installation still allows GLB and Unity. |
+| 02 · Inspect scan | Paste a LAS, LAZ or scan folder path from Explorer's **Copy as path**. | Header point count, extent, CRS and RGB availability. A missing CRS requires checking metre units yourself. |
+| 03 · Tile and classify | Start with `LAS classification` and `preview_tiles=1`. Set `0` for all tiles. | Counts include overlap. The first tile appears from above. Teal marks ground, orange buildings, green vegetation, purple props and gray unclassified points. |
+| 04 · Reconstruct meshes | Set a triangle budget per object, vegetation mode and optional LODs. | Object and triangle counts, missing tiles, placements and LODs. For sparse data try a smaller voxel or a denser crop. |
+| 05 · Bake textures | Choose the texture size. Leave imagery fields blank for LAS RGB. | Inspect the first object's UV texture, imagery coverage and warnings. Gray indicates missing color. |
+| 06 · Export scene | Choose the format and output folder. The supplied graph selects `scene-blend`. | Open the reported scene or tiles folder. Inspect `manifest.json` for object names, transforms, coverage and warnings. |
+
+**Stop at a stage.** Right-click its report panel and choose **Run Branch** or select the panel and use **Queue Selected Output Nodes**. For example, run **Worker & Blender** before entering a scan, then run **Class counts** to inspect the first tile before meshing. The normal Run button processes the full graph. The matching [API prompt](../workflows/laser_scene_api.json) has report IDs 7 through 12 in stage order. To stop after tiling, include `"partial_execution_targets": ["9"]` alongside `"prompt"` in the request to `/prompt`.
+
+**Retry a failure.** Check the highlighted node and its error. Worker logs go to `ComfyUI\temp\laser\` by default. The report or error gives the exact log path. Correct the setting and queue again. ComfyUI can reuse earlier cached results. Change only `output_mode` to re-export the same scene. Increase a node's `revision` to force a fresh run from there, for example after replacing a camera image without changing its manifest. Each export writes a new `ComfyUI\output\campus_rebuild\run_<id>\` by default.
+
+**Temporary storage.** Stage 03 reads the whole input, even for one preview tile. Choose a small crop first. Allow free space for temporary samples, UV meshes and textures in ComfyUI's temp folder. Cache eviction or a restart can remove these files and require recomputation. Save any logs you need before restarting. For a single streaming pass use [laser_compact.json](../workflows/laser_compact.json) or the Windows launcher.
+
+### If the Ubuntu check fails
+
+An older **LASerScene** prompt with `NKSR` and an empty worker path asks WSL2 for the Ubuntu home directory. If `wsl.exe -d Ubuntu --exec printenv HOME` fails, the scan and Blender have not yet been opened. For Windows CPU operation, select `Poisson` and clear `worker_python`. The advanced node also needs `worker_mode=native` and `device=cpu`. The new graph uses native Windows by default.
+
+For neural reconstruction, follow the [optional NKSR setup](#optional-nvidia-nksr-worker-in-wsl2). In PowerShell, check `wsl -l -v` and run `wsl -d Ubuntu --exec printenv HOME` with the exact installed distribution name. It should print a Linux home directory. Enter that distribution on **01**, select `NKSR (WSL2 + CUDA)` and run **Worker & Blender** to check the worker and CUDA before processing the scan. The graph stops on a failed check and preserves the selected method.
 
 ### How the worker is isolated
 
-Python 3.15.3 handles LAS/LAZ streaming, tiling, segmentation orchestration, texture baking, scene assembly and export. Open3D and xatlas do not publish Python 3.15 Windows wheels. Setup uses `uv` to install CPython 3.13.18 under `%LOCALAPPDATA%\LASer\runtimes` and a private geometry environment inside the worker. No separate Python installation or PATH change is needed for this helper. Setup needs network access to PyPI and GitHub releases.
+A blank native worker field selects `%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe`. Leave ComfyUI’s bundled interpreter alone. Python 3.15.3 handles LAS/LAZ streaming, tiling, segmentation orchestration, texture baking, scene assembly and export. Open3D and xatlas do not publish Python 3.15 Windows wheels. Setup uses `uv` to install CPython 3.13.18 under `%LOCALAPPDATA%\LASer\runtimes` and a private geometry environment inside the worker. No separate Python installation or PATH change is needed for this helper. Setup needs network access to PyPI and GitHub releases.
 
 The worker starts one helper per scan for triangulation, Poisson meshing, simplification and UV unwrapping. It exchanges one object's numeric arrays at a time through the temporary run folder. Scans stay local. Keep both environments together. Rerun setup to repair a missing helper. The optional WSL2 AI workers keep their existing Python 3.11 and CUDA dependencies. Blender runs its own bundled Python.
 
@@ -27,8 +48,8 @@ Use the same value in the ComfyUI dropdown or after `--output-mode`.
 
 | Mode | Files | Typical use |
 |---|---|---|
-| `scene-glb` (default) | `scene.glb` with embedded PNGs | Open the complete scene in a single import |
-| `scene-blend` | `scene.blend` with packed textures | Edit objects in Blender |
+| `scene-glb` (launcher default) | `scene.glb` with embedded PNGs | Open the complete scene in a single import |
+| `scene-blend` (graph default) | `scene.blend` with packed textures | Edit objects in Blender |
 | `scene-unity` | `Unity/scene.unity` plus Data and metadata | Open in a Unity Built-in project |
 | `scene-obj` | `scene.obj`, `scene.mtl`, PNGs | Edit named objects and external textures |
 | `tiles-glb` | Individual self-contained GLBs | Stream or import large scans in pieces |
@@ -36,11 +57,11 @@ Use the same value in the ComfyUI dropdown or after `--output-mode`.
 | `tiles` | Both individual formats | Original CampusRebuild layout |
 | `all` | GLB and OBJ scenes and both individual formats | Compare formats or prepare multiple deliveries |
 
-Both nodes return `manifest_path`, `output_directory` and `scene_path` strings. The last is empty for tiles-only modes and points to the GLB for `all`. Manifest `scenes` maps each combined format to its relative filename. Asset `name` matches the scene object. Asset `obj` and `glb` paths appear only for separate files. Optional LODs are separate files. Blender and Unity exports use individual GLBs for these variants. Only LOD0 appears in each scene. The legacy `all` mode covers GLB and OBJ only, so no additional software is required.
+Stage 06 and both legacy nodes return `manifest_path`, `output_directory` and `scene_path` strings. The last is empty for tiles-only modes and points to the GLB for `all`. Manifest `scenes` maps each combined format to its relative filename. Asset `name` matches the scene object. Asset `obj` and `glb` paths appear only for separate files. Optional LODs are separate files. Blender and Unity exports use individual GLBs for these variants. Only LOD0 appears in each scene. The legacy `all` mode covers GLB and OBJ only, so no additional software is required.
 
 ### Blender and Unity
 
-- **Blender** · Install Blender 4.x for Windows with its glTF importer. LASer looks for `LASER_BLENDER`, then PATH, then versioned Blender Foundation folders under Program Files and local Programs. For a portable installation set the Windows user variable `LASER_BLENDER` to the full path of `blender.exe` and restart ComfyUI. Only the optional WSL2 workflow needs Blender installed inside Ubuntu. The exporter runs Blender headlessly, imports a temporary GLB, packs textures and saves an editable metric Z-up file. Keep space for the temporary GLB and enough RAM for the entire scene. The intermediate GLB must fit below 4 GiB. Open the file with the same or a newer Blender version.
+- **Blender** · Install Blender 4.x for Windows with its glTF importer. LASer looks for `LASER_BLENDER`, then PATH, then versioned Blender Foundation folders under Program Files and local Programs. For a portable installation set the Windows user variable `LASER_BLENDER` to the full path of `blender.exe` and restart ComfyUI. The staged graph always exports with Windows Blender. Legacy workflows running entirely in WSL2 need Blender inside Ubuntu. The exporter runs Blender headlessly, imports a temporary GLB, packs textures and saves an editable metric Z-up file. Keep space for the temporary GLB and enough RAM for the entire scene. The intermediate GLB must fit below 4 GiB. Open the file with the same or a newer Blender version.
 - **Unity** · No editor is needed during export. Copy `Unity/` as a new folder under `Assets/`, including all `.meta` files. Keep each run in a separate folder. Open `scene.unity`, select an object and press **F** in Scene view. Each GameObject references a mesh asset, Standard material and PNG. One unit is one metre. Local LAS (X, Y, Z) maps to Unity (X, Z, Y), with reversed triangle winding. This targets Unity 2022.3 Built-in Render Pipeline. For URP/HDRP, convert materials in the editor. The scene contains reconstructed objects only. Add your own camera and lighting for Play mode. Editor import still needs verification.
 
 The exporter streams combined geometry and textures to temporary disk. Allow space for both staging and final files. A GLB must fit below 4 GiB. Choose `tiles-glb` for large scans. A single import can also exceed your editor's memory. The advanced workflow exposes tile previews, LODs, segmentation, orthophotos, registered cameras and vegetation placement metadata.
@@ -74,7 +95,7 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
    wsl --install -d Ubuntu
    ```
 
-   Restart if prompted, launch Ubuntu, create a Linux user, then check `wsl -l -v` and `nvidia-smi` inside Ubuntu. WSL uses the Windows GPU driver; do **not** install a Linux NVIDIA display driver inside WSL.
+   Restart if prompted, launch Ubuntu and create a Linux user. Check `wsl -l -v` in PowerShell and `nvidia-smi` inside Ubuntu. WSL uses the Windows GPU driver; do **not** install a Linux NVIDIA display driver inside WSL.
 2. In Ubuntu install `git`, build tools, Miniforge/Conda, and the **CUDA Toolkit 12.8 for WSL Ubuntu**. Consult NVIDIA's official WSL instructions and CUDA toolkit download for the exact distro: https://docs.nvidia.com/cuda/wsl-user-guide/index.html and https://developer.nvidia.com/cuda-toolkit-archive. `nvcc --version` must report 12.8. Initialize Conda in your shell. Make sure `nvcc` is on PATH (often `/usr/local/cuda-12.8/bin`).
 3. In Ubuntu `cd` to the installed node's Windows folder (example — replace with your actual path):
 
@@ -84,11 +105,13 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
    ```
 
    The script creates `$HOME/campus-env`, installs matching PyTorch and packages, clones NKSR into `$HOME/campus-nksr-src`, compiles it, and runs an import/CUDA probe. This may need many GB of download space and time; it does not change ComfyUI. If compilation fails, follow the upstream NKSR README and inspect the first compilation error. Do not mix torch-scatter wheels from different PyTorch/CUDA releases. Model weights may download on first reconstruction.
-4. In the compact node select `NKSR` and leave the worker blank for the default Ubuntu worker. In the advanced node select `WSL2`, `NKSR` and `cuda`. Choose the distro shown in `wsl -l -q`. For custom worker locations enter the Linux executable printed by setup, e.g. `/home/alex/campus-env/bin/python`. A Windows executable path in the compact node requests native execution. Native NKSR compilation on Windows is unverified.
+4. In the staged graph keep the native worker installed, select `NKSR (WSL2 + CUDA)` on **01**, set `wsl_distro` and leave `wsl_python` blank for the default Ubuntu worker. Only the worker check and reconstruction use WSL2. For a custom GPU worker, set `wsl_python` to its Linux executable.
+
+In the compact node select `NKSR` and leave the worker blank for the default Ubuntu worker. In the advanced node select `WSL2`, `NKSR` and `cuda`. Choose the distro shown in `wsl -l -q`. For custom worker locations enter the Linux executable printed by setup, e.g. `/home/alex/campus-env/bin/python`. A Windows executable path in the compact node requests native execution. Native NKSR compilation on Windows is unverified.
 
 ## First test on your scan
 
-Start with a **representative 30 × 30 m crop containing one building**, exported to LAS/LAZ (e.g. CloudCompare). Use the same CRS and metres as the original data. Full scans of 1–10 GB are processed in tiles, but even preview mode first reads/indexes the full input unless you provide a crop. Keep substantial free disk space for temporary tiles, model downloads, and exported textures. The temporary spool is removed after the process completes or handles an error.
+Start with a **representative 30 × 30 m crop containing one building**, exported to LAS/LAZ (e.g. CloudCompare). Use the same CRS and metres as the original data. Full scans of 1–10 GB are processed in tiles, but even preview mode first reads/indexes the full input unless you provide a crop. Keep substantial free disk space for temporary tiles, model downloads, and exported textures. The raw spool is removed when tiling finishes or handles an error. The staged graph retains sampled tiles in its cache.
 
 For a controlled first-tile preview, use the advanced ComfyUI workflow with these settings:
 
