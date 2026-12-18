@@ -1,21 +1,19 @@
-# LASer installation and workflow guide
+# LASer for Windows 11 x64
 
-Turn a local **LAS or LAZ scan into a textured 3D scene**. The default result is a self-contained `scene.glb` with separately named objects. The workflow processes all tiles, including vegetation meshes. It uses LAS RGB when available and neutral gray when color is missing. No photograph, cloud service or manual tile assembly is required.
+## Native setup
 
-## Quick start
+1. Install [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/) with the Python launcher. An installed Python 3.11 on PATH also works. Keep ComfyUI's bundled Python separate.
+2. Extract the repository into a writable folder such as `C:\LASer`, or into `ComfyUI\custom_nodes\LASer` for ComfyUI. Keep the path short to leave room for generated names. Make sure `setup_windows.cmd` and `__init__.py` are directly inside the LASer folder.
+3. Double-click `setup_windows.cmd`. It creates a private environment at `%LOCALAPPDATA%\LASer\worker`, downloads binary dependencies, runs `pip check` and checks imports. Wait for **Ready**. Rerun after dependency updates. For missing Open3D DLLs, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+4. Drag one metric LAS or LAZ scan onto `run_windows.cmd` for a GLB. To choose another format, open PowerShell in the LASer folder and run the command below. Results appear under `output\run_<id>\` in that folder. Each run has its own manifest and directory.
 
-1. Install the node and isolated worker below. Start with a small, metric scan crop to check quality and resource usage.
-2. Drag [laser_scene.json](../workflows/laser_scene.json) into ComfyUI. Set `scan_path` to an absolute file path. The default Windows setup uses Ubuntu under WSL2 and the isolated worker at `~/campus-env/bin/python`. Linux uses the same path natively. Leave `worker_python` blank for this location or supply the full worker executable path.
-3. Choose `output_mode` and queue the prompt. The compact node uses NKSR on CUDA by default. Choose **Poisson** explicitly for the conventional CPU alternative. Classified terrain uses triangulation in either mode.
-4. Open your selected scene (default `scene.glb`) from the new run in `ComfyUI/output/campus_rebuild/`. Check `manifest.json` for the coordinate origin, objects, reconstruction method, texture sources, tile counts, tiles without meshes and warnings.
-
-From the activated worker environment, the equivalent command is:
-
-```bash
-python worker.py --scan /path/to/scan.las
+```powershell
+.\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
 
-The CLI prints the result path under `output/run_<id>/`. Use `--output /path/to/empty_folder` for a specific directory. Output files stay local.
+**ComfyUI** · Restart ComfyUI and drag [laser_scene.json](../workflows/laser_scene.json) into the canvas. Paste an absolute path into `scan_path` using Explorer's **Copy as path**. Set `output_mode`, keep `Poisson` and leave `worker_python` empty. Queue the prompt and check `ComfyUI\output\campus_rebuild\run_<id>\manifest.json` for the coordinate origin, objects, texture sources, tile counts and warnings. Blank native worker paths prefer the new installation and also recognize the older `%USERPROFILE%\campus-env\Scripts\python.exe`. To override, enter an absolute path to the Python executable.
+
+**Upgrading** · Existing saved workflows keep their selected method. For an older compact prompt set `method=Poisson` and clear any Linux worker path. For an advanced prompt also select `worker_mode=native` and `device=cpu`. Poisson is conventional surface reconstruction. The optional NKSR and RandLA-Net setup below uses WSL2. Classified terrain uses triangulation in both workflows.
 
 ### Output choices
 
@@ -36,7 +34,7 @@ Both nodes return `manifest_path`, `output_directory` and `scene_path` strings. 
 
 ### Blender and Unity
 
-- **Blender** · Install Blender 4.x with its glTF importer in the worker OS. Check `blender --version` there. For WSL2 use a Linux Blender executable inside Ubuntu. Either add it to PATH or set `LASER_BLENDER` to the executable path in the worker environment. The exporter runs Blender headlessly, imports a temporary GLB, packs textures and saves an editable metric Z-up file. Keep space for the temporary GLB and enough RAM for the entire scene. The intermediate GLB must fit below 4 GiB. Open the file with the same or a newer Blender version.
+- **Blender** · Install Blender 4.x for Windows with its glTF importer. LASer looks for `LASER_BLENDER`, then PATH, then versioned Blender Foundation folders under Program Files and local Programs. For a portable installation set the Windows user variable `LASER_BLENDER` to the full path of `blender.exe` and restart ComfyUI. Only the optional WSL2 workflow needs Blender installed inside Ubuntu. The exporter runs Blender headlessly, imports a temporary GLB, packs textures and saves an editable metric Z-up file. Keep space for the temporary GLB and enough RAM for the entire scene. The intermediate GLB must fit below 4 GiB. Open the file with the same or a newer Blender version.
 - **Unity** · No editor is needed during export. Copy `Unity/` as a new folder under `Assets/`, including all `.meta` files. Keep each run in a separate folder. Open `scene.unity`, select an object and press **F** in Scene view. Each GameObject references a mesh asset, Standard material and PNG. One unit is one metre. Local LAS (X, Y, Z) maps to Unity (X, Z, Y), with reversed triangle winding. This targets Unity 2022.3 Built-in Render Pipeline. For URP/HDRP, convert materials in the editor. The scene contains reconstructed objects only. Add your own camera and lighting for Play mode. Editor import still needs verification.
 
 The exporter streams combined geometry and textures to temporary disk. Allow space for both staging and final files. A GLB must fit below 4 GiB. Choose `tiles-glb` for large scans. A single import can also exceed your editor's memory. The advanced workflow exposes tile previews, LODs, segmentation, orthophotos, registered cameras and vegetation placement metadata.
@@ -47,31 +45,20 @@ The exporter streams combined geometry and textures to temporary disk. Allow spa
 
 1. Streams LAS/LAZ in 500,000-point blocks; stores temporary spatial tiles on disk instead of reading the complete campus into RAM. Retains the shared local origin and source CRS in `manifest.json`.
 2. Uses existing LAS classifications (ground, buildings, vegetation) or optionally runs local RandLA-Net for unlabeled points. Connected occupied XY cells approximate separate building/prop instances per tile. Unclassified points are still reconstructed rather than discarded.
-3. Reconstructs ground as a variable-height triangulation; other surfaces default to the pretrained **NVIDIA NKSR neural surface reconstruction** model. Open3D Poisson is an explicit, non-AI diagnostic fallback, not an automatic silent replacement.
+3. Triangulates classified terrain. Native Windows uses Open3D Poisson on CPU for other surfaces. Select NVIDIA NKSR explicitly for neural reconstruction through the optional GPU worker. A failed NKSR run reports an error without changing the selected method.
 4. Filters surface triangles too far from measured data, assigns tiles by triangle centroid and performs mesh decimation.
-5. UV-unwraps each asset, projects a georeferenced RGB orthophoto onto upward/near-horizontal visible surfaces using its CRS and affine transform, optionally projects calibrated ground photographs, and falls back to original LAS RGB or neutral gray for uncovered surfaces. Exports UV textures, MTL/OBJ and GLB; optional separate LOD 1/2 assets.
+5. UV-unwraps each asset, projects a georeferenced RGB orthophoto onto upward/near-horizontal visible surfaces using its CRS and affine transform, optionally projects calibrated ground photographs, and falls back to original LAS RGB or neutral gray for uncovered surfaces. Exports the selected scene or individual objects, with optional separate LOD 1/2 assets.
 6. Writes a manifest with per-asset class, tile, triangles, photo/orthophoto coverage, texture size and vegetation placement metadata. `instances` vegetation mode does not produce tree models: use those approximate placements with your own foliage assets or choose `mesh`.
 
 **Important:** this is a starter implementation, not a fully validated production tool. Synthetic CPU runs cover LAS input, xatlas and scene exports. RTX 5080/NKSR, Open3D-ML inference and real campus imagery still need validation. Aerial ortho cannot show authentic vertical facade appearance. Buildings spanning tiles remain pieces, not automatically joined into one building. There is no automatic Point2Building/PolyFit architectural refinement in this release, no engine importer, no baked collision mesh, and no seam-welding guarantee. The photo projection is a practical approximation, not a multi-view texture-blending system. Use a representative crop first.
 
-## 1. Install the ComfyUI node (Windows)
+## Advanced ComfyUI workflow
 
-Extract the `LASer` folder exactly once into the existing ComfyUI folder:
+Use [campus_rebuild.json](../workflows/campus_rebuild.json) or search for **CampusRebuild • LAS/LAZ → Meshes (Advanced)**. The files ending in `_api.json` are backend prompts. For native CPU operation skip the next section.
 
-```text
-ComfyUI/
-  custom_nodes/
-    LASer/
-      __init__.py
-      worker.py
-      setup_wsl.sh
-      workflows/
-      ...
-```
+## Optional NVIDIA NKSR worker in WSL2
 
-Restart ComfyUI. No packages need to be installed in ComfyUI's Python. Search for **LASer • LAS/LAZ → Scene** or **CampusRebuild • LAS/LAZ → Meshes (Advanced)**. The advanced UI example is [campus_rebuild.json](../workflows/campus_rebuild.json). Files ending in `_api.json` are equivalent backend prompts.
-
-## 2. Install the isolated NKSR worker in WSL2 (recommended)
+The Windows installer does not install NKSR. This experimental GPU path uses Ubuntu under WSL2 on Windows 11. The native installer and default workflows work independently of it.
 
 NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it includes CUDA extensions that must be compiled and matching dependencies installed. On RTX 50-series use a Blackwell-capable build, not older CUDA 11.8 or 12.1 builds. This setup targets CUDA 12.8 and SM 12.0.
 
@@ -91,11 +78,9 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
    ```
 
    The script creates `$HOME/campus-env`, installs matching PyTorch and packages, clones NKSR into `$HOME/campus-nksr-src`, compiles it, and runs an import/CUDA probe. This may need many GB of download space and time; it does not change ComfyUI. If compilation fails, follow the upstream NKSR README and inspect the first compilation error. Do not mix torch-scatter wheels from different PyTorch/CUDA releases. Model weights may download on first reconstruction.
-4. For a custom installation path, copy the exact `Worker Python` path printed by the script into the ComfyUI node, e.g. `/home/alex/campus-env/bin/python`. Worker mode `WSL2`; distro name must match `wsl -l -q` (default `Ubuntu`).
+4. In the compact node select `NKSR` and leave the worker blank for the default Ubuntu worker. In the advanced node select `WSL2`, `NKSR` and `cuda`. Choose the distro shown in `wsl -l -q`. For custom worker locations enter the Linux executable printed by setup, e.g. `/home/alex/campus-env/bin/python`. A Windows executable path in the compact node requests native execution. Native NKSR compilation on Windows is unverified.
 
-**Alternative smoke test without NKSR:** in an isolated Python 3.11 environment on Windows or WSL, install `pip install -r requirements-worker.txt`, run `python probe.py`, then use method `Poisson` and device `cpu`. This only tests the non-neural I/O, tiling and mesh/texturing plumbing; it is not the recommended quality reconstruction. Native Windows NKSR compilation has not been validated; WSL2 is recommended for the AI path.
-
-## 3. First test on your scan
+## First test on your scan
 
 Start with a **representative 30 × 30 m crop containing one building**, exported to LAS/LAZ (e.g. CloudCompare). Use the same CRS and metres as the original data. Full scans of 1–10 GB are processed in tiles, but even preview mode first reads/indexes the full input unless you provide a crop. Keep substantial free disk space for temporary tiles, model downloads, and exported textures. The temporary spool is removed after the process completes or handles an error.
 
@@ -106,8 +91,8 @@ For a controlled first-tile preview, use the advanced ComfyUI workflow with thes
 | `scan_path` | `C:/campus/test_crop.laz` (your real file or a directory of LAS/LAZ files) |
 | `orthophoto_geotiff` | Leave blank for scan-only input. Optionally select a georeferenced RGB TIFF. |
 | `lidar_crs_override` | Leave blank if LAS header has the real CRS. Otherwise enter its known CRS, e.g. `EPSG:xxxx`. Do not guess. |
-| `worker_python` | Printed by WSL setup |
-| `method` / `device` | `NKSR` / `cuda` |
+| `worker_mode` / `worker_python` | `native` / blank |
+| `method` / `device` | `Poisson` / `cpu` |
 | `segmentation` | `LAS classification` initially; if all points are unclassified, try RandLA-Net (setup below) |
 | `tile_size_m` / `overlap_m` | 30 / 2 |
 | `voxel_m` | 0.12 (increase to .20 if noisy or OOM; lower to .05 in a small dense test only) |
@@ -127,7 +112,7 @@ If the original scan contains both aerial and mobile data, first ensure their re
 
 The GeoTIFF must contain CRS and an affine geotransform. The worker converts LAS metric XY coordinates into the raster CRS, samples the image in bounded windows, and avoids steep surfaces using mesh normals and a local upper-envelope approximation. Verify known landmarks are correctly aligned; GPS/georeferencing differences and orthorectification can cause offsets. Doorways, windows, vertical walls, shaded areas and some courtyards will need further texturing. If no LAS RGB is available, the untextured areas are deliberately gray rather than fabricated. An orthophoto can have lighting and baked shadows, so the generated base color is not a physically de-lit PBR albedo.
 
-## 4. Optional local AI object segmentation
+## Optional AI segmentation in WSL2
 
 Try the original LAS classification first. If LAS contains only class 0/1, the initial mesh will be separated geographically, not semantically. For model-based segmentation, run the **optional** isolated CPU setup in Ubuntu:
 
@@ -139,7 +124,7 @@ Use the official Open3D-ML [model zoo](https://github.com/isl-org/Open3D-ML/blob
 
 In the ComfyUI node set `segmentation=RandLA-Net`, `segmentation_python=/home/YOUR_LINUX_USER/campus-seg-env/bin/python`, and the two config/checkpoint paths. The optional model runs in a separate CPU process to avoid conflicting Open3D/torch extension ABIs and GPU memory usage. It respects already classified LAS points. Expect CPU inference to be slower. This segmentation path is experimental; if dependency problems occur, keep LAS classification mode and classify the scan externally first. Connected components will not perfectly separate adjacent buildings or trees.
 
-## 5. Optional registered ground-level photo texture
+## Optional registered ground-level photo texture
 
 You only need this if you want authentic wall textures beyond the aerial ortho/LAS RGB. If you have overlapping original photos, use local COLMAP to reconstruct their camera poses and undistort the images. Its reconstruction is in an arbitrary coordinate frame. Export the resulting undistorted model as text (`cameras.txt`, `images.txt`) and measure at least 3 non-collinear corresponding 3D landmarks in COLMAP and the original LAS system (4–8 distributed across the campus is better). Save a JSON file such as:
 
@@ -149,42 +134,36 @@ You only need this if you want authentic wall textures beyond the aerial ortho/L
 
 These are dummy coordinates, not your actual campus. Convert to a calibrated manifest:
 
-```bash
-$HOME/campus-env/bin/python register_colmap.py \
-  --model /mnt/c/campus/undistorted/sparse_txt \
-  --images /mnt/c/campus/undistorted/images \
-  --pairs /mnt/c/campus/control_points.json \
-  --output /mnt/c/campus/cameras.json
+```powershell
+$python = "$env:LOCALAPPDATA\LASer\worker\Scripts\python.exe"
+& $python register_colmap.py --model C:\campus\undistorted\sparse_txt --images C:\campus\undistorted\images --pairs C:\campus\control_points.json --output C:\campus\cameras.json
 ```
 
 Check printed control-point residuals. Use only accurate registration; a poor fit will visibly misplace textures. Set `registered_photo_manifest` to the output JSON. Both ortho and registered photographs can be enabled; registered views override covered texels. This code handles undistorted pinhole cameras, nearest-visible view selection and a coarse depth test; it does not support arbitrary distorted raw camera models or automatic LiDAR-photo alignment. See https://colmap.github.io/format.html and https://colmap.github.io/cli.html.
 
-## 6. Import into the engine
+## Import into the engine
 
 - OBJ/MTL/PNG: Z-up, metres; keep each matching set together. Can be imported into Blender and exported as FBX if the engine workflow prefers FBX. GLB: Y-up, metres, embedded base color, one material per asset.
 - Mesh vertices use one common **campus-local origin** rather than massive map coordinates; each asset is already at its proper position relative to the others. Open the combined scene once, or import all individual LOD0 assets with the same origin/transform. Loading both duplicates geometry. Engine-specific axis and metre-to-centimetre conversion may be needed. `manifest.json` supplies the offset back to georeferenced coordinates; do not casually add that offset to a floating-point game scene.
 - Do not import `_LOD1` or `_LOD2` meshes as extra visible objects: link them as LODs in Unity/Unreal or use the engine's automated LODs. For high-resolution Unreal, test Nanite, World Partition and HLOD.
 - Use vegetation placement metadata to place foliage instances. Use engine-made simple collision meshes rather than complex per-triangle collision everywhere. If buildings are sliced between tiles, merge or group them where individual object editing matters.
 
-## Command-line option / demo
+## Test and tune in PowerShell
 
-You can bypass ComfyUI and run the worker directly inside Ubuntu:
+Run from the LASer folder after installation. The synthetic scan contains terrain, walls, a roof and RGB colors. No external images are needed.
 
-```bash
-$HOME/campus-env/bin/python worker.py \
- --scan /mnt/c/campus/test_crop.laz \
- --orthophoto /mnt/c/campus/orthophoto.tif \
- --output /mnt/c/campus/test_out --method NKSR --preview-tiles 1
+```powershell
+$python = "$env:LOCALAPPDATA\LASer\worker\Scripts\python.exe"
+& $python make_demo_las.py "$env:TEMP\campus_demo.las"
+.\run_windows.cmd "$env:TEMP\campus_demo.las" scene-unity
+& $python -m unittest discover -s tests -v
 ```
 
-For synthetic test data (requires worker dependencies, run from the project directory):
+For unattended launches set `$env:LASER_NO_PAUSE = '1'`. Use the worker directly for advanced switches. Native Windows defaults to Poisson on CPU. Omit `--orthophoto` for scan-only input. Pass `--output` with an empty folder to choose the destination.
 
-```bash
-$HOME/campus-env/bin/python make_demo_las.py /tmp/campus_demo.las
-$HOME/campus-env/bin/python worker.py --scan /tmp/campus_demo.las --output /tmp/campus_demo_out --method Poisson --device cpu --texture-size 512 --output-mode all --lods
+```powershell
+& $python worker.py --scan "C:\Scans\West Campus.laz" --orthophoto "C:\Scans\aerial.tif" --preview-tiles 1 --output-mode scene-glb
 ```
-
-Synthetic demo uses LAS RGB, so leave orthophoto blank. Run `python -m unittest discover -s tests -v` from the package root to repeat core regression checks.
 
 ## Upstream references / model licenses
 
