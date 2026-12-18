@@ -4,9 +4,9 @@
 
 ### Install once
 
-1. Install [Python 3.11 for Windows](https://www.python.org/downloads/release/python-3119/) using the **64-bit installer** with the Python launcher.
+1. Install standard **[Python 3.15.3 x64](https://www.python.org/downloads/release/python-3153/)**. With the Python Install Manager, run `py install 3.15.3`.
 2. Extract LASer to a writable folder. For ComfyUI use `ComfyUI\custom_nodes\LASer`.
-3. Double-click **`setup_windows.cmd`**. Wait for **Ready**, then restart ComfyUI. The worker installs separately under `%LOCALAPPDATA%\LASer\worker`.
+3. Double-click **`setup_windows.cmd`** even if you installed an earlier LASer version. Wait for **Ready**, then restart ComfyUI. Setup includes a private Python 3.13 helper for Open3D and xatlas. ComfyUI keeps its own Python.
 
 ### Convert a scan
 

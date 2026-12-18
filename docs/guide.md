@@ -2,18 +2,24 @@
 
 ## Native setup
 
-1. Install [Python 3.11 x64](https://www.python.org/downloads/release/python-3119/) with the Python launcher. An installed Python 3.11 on PATH also works. Keep ComfyUI's bundled Python separate.
+1. Install [CPython 3.15.3 x64](https://www.python.org/downloads/release/python-3153/) for Windows. With the [Python Install Manager](https://www.python.org/downloads/windows/) use `py install 3.15.3`. Confirm `py -3.15 -V` reports `Python 3.15.3`. Setup also checks `python` on PATH if the launcher selects another version. Choose the standard build. Free-threaded builds are unsupported.
 2. Extract the repository into a writable folder such as `C:\LASer`, or into `ComfyUI\custom_nodes\LASer` for ComfyUI. Keep the path short to leave room for generated names. Make sure `setup_windows.cmd` and `__init__.py` are directly inside the LASer folder.
-3. Double-click `setup_windows.cmd`. It creates a private environment at `%LOCALAPPDATA%\LASer\worker`, downloads binary dependencies, runs `pip check` and checks imports. Wait for **Ready**. Rerun after dependency updates. For missing Open3D DLLs, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+3. Double-click `setup_windows.cmd`. It creates a private environment at `%LOCALAPPDATA%\LASer\worker-3.15.3`, downloads binary dependencies, runs `pip check` and checks imports. Wait for **Ready**. Rerun after dependency updates. For missing Open3D DLLs, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 4. Drag one metric LAS or LAZ scan onto `run_windows.cmd` for a GLB. To choose another format, open PowerShell in the LASer folder and run the command below. Results appear under `output\run_<id>\` in that folder. Each run has its own manifest and directory.
 
 ```powershell
 .\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
 
-**ComfyUI** · Restart ComfyUI and drag [laser_scene.json](../workflows/laser_scene.json) into the canvas. Paste an absolute path into `scan_path` using Explorer's **Copy as path**. Set `output_mode`, keep `Poisson` and leave `worker_python` empty. Queue the prompt and check `ComfyUI\output\campus_rebuild\run_<id>\manifest.json` for the coordinate origin, objects, texture sources, tile counts and warnings. Blank native worker paths prefer the new installation and also recognize the older `%USERPROFILE%\campus-env\Scripts\python.exe`. To override, enter an absolute path to the Python executable.
+**ComfyUI** · Restart ComfyUI and drag [laser_scene.json](../workflows/laser_scene.json) into the canvas. Paste an absolute path into `scan_path` using Explorer's **Copy as path**. Set `output_mode`, keep `Poisson` and leave `worker_python` empty. Queue the prompt and check `ComfyUI\output\campus_rebuild\run_<id>\manifest.json` for the coordinate origin, objects, texture sources, tile counts and warnings. For native Windows, a blank worker path selects `%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe`. The manifest's `worker_python` field records the running version.
 
-**Upgrading** · Existing saved workflows keep their selected method. For an older compact prompt set `method=Poisson` and clear any Linux worker path. For an advanced prompt also select `worker_mode=native` and `device=cpu`. Poisson is conventional surface reconstruction. The optional NKSR and RandLA-Net setup below uses WSL2. Classified terrain uses triangulation in both workflows.
+**Upgrading** · Run `setup_windows.cmd` again. It installs alongside older workers, leaving their files untouched. Clear old interpreter overrides in saved prompts. Select `Poisson` for native CPU reconstruction. For an advanced prompt also select `worker_mode=native` and `device=cpu`. Existing workflows keep their selected method.
+
+### How the worker is isolated
+
+Python 3.15.3 handles LAS/LAZ streaming, tiling, segmentation orchestration, texture baking, scene assembly and export. Open3D and xatlas do not publish Python 3.15 Windows wheels. Setup uses `uv` to install CPython 3.13.18 under `%LOCALAPPDATA%\LASer\runtimes` and a private geometry environment inside the worker. No separate Python installation or PATH change is needed for this helper. Setup needs network access to PyPI and GitHub releases.
+
+The worker starts one helper per scan for triangulation, Poisson meshing, simplification and UV unwrapping. It exchanges one object's numeric arrays at a time through the temporary run folder. Scans stay local. Keep both environments together. Rerun setup to repair a missing helper. The optional WSL2 AI workers keep their existing Python 3.11 and CUDA dependencies. Blender runs its own bundled Python.
 
 ### Output choices
 
@@ -135,7 +141,7 @@ You only need this if you want authentic wall textures beyond the aerial ortho/L
 These are dummy coordinates, not your actual campus. Convert to a calibrated manifest:
 
 ```powershell
-$python = "$env:LOCALAPPDATA\LASer\worker\Scripts\python.exe"
+$python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 & $python register_colmap.py --model C:\campus\undistorted\sparse_txt --images C:\campus\undistorted\images --pairs C:\campus\control_points.json --output C:\campus\cameras.json
 ```
 
@@ -153,7 +159,7 @@ Check printed control-point residuals. Use only accurate registration; a poor fi
 Run from the LASer folder after installation. The synthetic scan contains terrain, walls, a roof and RGB colors. No external images are needed.
 
 ```powershell
-$python = "$env:LOCALAPPDATA\LASer\worker\Scripts\python.exe"
+$python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 & $python make_demo_las.py "$env:TEMP\campus_demo.las"
 .\run_windows.cmd "$env:TEMP\campus_demo.las" scene-unity
 & $python -m unittest discover -s tests -v

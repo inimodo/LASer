@@ -15,12 +15,12 @@
 
 ## Verification
 
-- [Previous Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50192341627) passed the installer, worker and ComfyUI bridge test step, and the launcher smoke test. The launcher converted a synthetic LAS to a Unity scene and the check verified the manifest, mesh count and scene path.
+- [Windows Server 2025 CI on Python 3.15.3](https://github.com/inimodo/LASer/actions/runs/50194162354) passed the installer, worker and ComfyUI bridge test step, and the launcher smoke test. The launcher converted a synthetic LAS to a Unity scene and the check verified the Python 3.15.3 version in the manifest, mesh count and scene path.
 - Linux tests cover Windows routing and paths with simulated Windows settings. Native Windows 11 desktop testing is still needed.
 - Both native exports ran on synthetic terrain and building data. Blender 4.3.2 reopened the packed file with two meshes, 19,998 triangles and two 512 px textures. UnityParser read both GameObjects and their mesh and material documents. Unity Editor import remains unverified.
 - All 23 tests passed on Linux with CPython 3.15.3 and the private geometry helper, and again using the older in-process 3.12 environment. Coverage includes all eight modes, scene re-import, UVs and textures, LOD exclusion, the compact node calling a real worker with a stub ComfyUI output directory, two-tile placement and a scan-only LAZ CLI run with CRS and sparse edge reporting.
 - Python compilation, worker dependency checks and both setup scripts' shell syntax passed. Terrain-only scans skip initialization of the optional neural mesher. The manifest identifies the reconstruction used per object.
-- Isolated Linux Python 3.12 worker imports passed. A 67,584-point synthetic RGB LAS produced textured terrain and building meshes with CPU Poisson and terrain triangulation. Both scene formats reopened with matching bounds. Khronos validation found zero errors or warnings across seven GLBs including LODs.
+- A 67,584-point RGB LAZ ran on Python 3.15.3 with CPU Poisson and terrain triangulation. OBJ and GLB positions, UVs and textures matched. All seven GLBs including LODs passed Khronos validation with zero warnings or errors. A second run projected a synthetic GeoTIFF and Blender reopened both textured objects.
 
 ## Remaining checks and limitations
 
