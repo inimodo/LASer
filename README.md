@@ -1,6 +1,6 @@
 <img src="docs/laser.png" alt="LASer" width="216">
 
-**Windows 11 x64 · LAS/LAZ and optional orthophotos → textured 3D scenes.** LASer works locally. The drone workflow groups buildings, trees and props across tiles and can infer missing walls from roof edges and nearby ground.
+**Windows 11 x64 · LAS/LAZ and optional orthophotos → textured 3D scenes.** LASer groups buildings, trees and props locally. Scan-guided walls follow LiDAR side returns and fill gaps from the roof to the ground.
 
 ### Install or update
 
@@ -31,6 +31,6 @@ Load a fresh **[laser_scene.json](workflows/laser_scene.json)**. Saved graphs ke
 
 `.\run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`
 
-Start with a **30 m crop** in projected metres. Hidden facades without color stay gray. Review inferred walls and coverage in `manifest.json`. Each GLB must fit below 4 GiB.
+Start with a **30 m crop** in projected metres. If wall strips appear as trees, try [LAS + facade repair](docs/guide.md#building-walls) and check **04**. Unseen walls are inferred and can stay gray. Each GLB must fit below 4 GiB.
 
 [Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)

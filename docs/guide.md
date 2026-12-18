@@ -48,7 +48,7 @@ Update the entire LASer folder, run `setup_windows.cmd` and restart ComfyUI. Loa
 | 01 · Check workers | Worker and helper Python versions, Blender location, available CPU threads and atlas device. |
 | 02 · Inspect scan and imagery | Point count, extent, scan CRS and color. The decoder and image overlap check runs before meshing. |
 | 03 · Tile and classify | Inspect the top-down preview. Teal marks ground, orange buildings, green vegetation, purple props and gray unclassified points. Counts include overlap. |
-| 04 · Reconstruct objects | Check object counts, inferred walls, empty tiles, vegetation placements and LODs. |
+| 04 · Reconstruct objects | Check fitted versus inferred walls, scan support, actual NKSR use, empty tiles, vegetation placements and LODs. |
 | 05 · Bake textures | Check the first UV texture, device, images sampled and average coverage. Neutral areas lack color evidence. |
 | 06 · Export scene | Open the reported file. Inspect `manifest.json` for object names, source tiles, transforms, inferred geometry and coverage. |
 
@@ -118,10 +118,32 @@ For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. L
 
 - **Classification.** LASer reads LAS/LAZ in 500,000-point blocks and stores sampled tiles on disk. `LAS + drone inference` respects known classes and estimates unlabeled terrain, roofs, trees and props from relative height and local planarity. These are geometric estimates. Use `LAS classification` to disable these estimates. The advanced workflow also supports optional RandLA-Net segmentation.
 - **Objects.** Each tile owns its core samples. Connected XY cells join across tile edges and distinct canopy peaks can split touching trees. Terrain remains tiled. Reduce `object_spacing_m` below 0.6 to separate nearby houses or increase it to join sparse samples. Detached groups with fewer than 30 points are reported and skipped. Connected row houses and overlapping trees can still merge. A preview cuts objects at its outer edge.
-- **Buildings.** `Roof + inferred walls` triangulates high returns, rejects long unsupported bridges and fits straight eaves to sufficiently rectangular outlines. Walls follow the perimeter to nearby ground and extend 8 cm below it to hide small gaps. Check `footprint`, `inferred_walls`, `wall_base` and `source_tiles` in the manifest. Missing ground can leave a roof without walls. An unreliable outline goes to the selected surface mesher with a warning. Use `Measured surfaces` to disable wall completion when detailed facade scans are available. Roof overhangs, balconies, windows and courtyards need visual review.
 - **Other surfaces.** Ground uses XY triangulation. Poisson or explicitly selected NKSR reconstructs other surfaces. Small detached triangles are filtered on whole objects. Terrain seams remain approximate. Keep vegetation on `mesh` for trees in Blender. `instances` writes placement metadata only.
 - **Blender.** Whole buildings, trees and props use bottom-center pivots. Separate collections organize buildings, trees, props, terrain and other objects. World placement stays relative to the common LAS origin.
 - **Texture quality.** The image reader transforms XY between CRSs and samples bounded windows using bilinear interpolation. Steep walls and hidden surfaces are excluded from aerial projection. Registered photos can supply facade colors. Inferred walls use nearby facade RGB when available. Without evidence they remain neutral gray. Inspect `orthophotos`, `orthophoto_coverage`, `photo_coverage` and `neutral_coverage` in the manifest. Photo and orthophoto coverage can overlap. Registration, shadows and survey date differences matter.
+
+### Building walls
+
+If you select a row of balconies in Blender and the object is named `tree_…`, rerun the original LAS/LAZ through the updated workflow. The Blender recovery tool only changes display and memory settings. It cannot retrieve points from the original scan.
+
+1. Update the whole LASer folder, restart ComfyUI and load a fresh [laser_scene.json](../workflows/laser_scene.json). Existing graphs retain the old wall mode. Set **00 → building_mode** to **Scan-guided walls**.
+2. Start with **LAS + drone inference**. It looks for thin rows of returns repeated at several heights close to a broad roof and links them to the building across tiles. Existing LAS class labels are protected.
+3. If strips still appear as trees, choose **LAS + facade repair** in `segmentation`. This also checks supplied vegetation labels. Review trees next to walls since branches can resemble ledges. **03** reports changed labels once per owning tile. The input file stays intact.
+4. Use a crop containing the whole building and nearby ground, with `preview_tiles=0`. Run through **04 · Reconstruct objects** to check wall support before baking or exporting. If the cloud has dense returns, try `voxel_m=0.08` and a higher triangle budget on that crop.
+
+| Building mode | How the wall is built |
+|---|---|
+| `Scan-guided walls` · default | Fits the outer surface at multiple heights along each side. Returns up to about 1.65 m from the outline can show projections, setbacks or recesses. Unobserved sections are inferred. |
+| `Roof + inferred walls` | Keeps the older vertical extrusion under the roof perimeter. Useful for comparing the footprint. |
+| `Measured surfaces` | Sends the building samples directly to Poisson or NKSR. Useful for dense side scans, deep balconies and overhangs. Sparse walls can have holes. |
+
+Both roof modes use top returns, reject long bridges and can straighten nearly rectangular outlines. The base follows nearby terrain with an 8 cm skirt. If the footprint fails, LASer reports the switch to the selected surface mesher. Without reliable ground, the guided mode also uses that mesher when there are enough side returns. A roof-only scan can produce just a roof.
+
+**Reading the result** · Select a building in Blender and open **Object Properties → Custom Properties**. `LASer reconstruction` gives the method. For roof-based meshes, `LASer wall scan support (%)` estimates the share of the wall area covered by consistent side returns before mesh simplification. A low value means most of the facade is inferred. It measures geometry support independently of color. The same information is in `manifest.json` as `reconstruction`, `facade_coverage` (0–1) and `facade_samples`. A fitted facade can still have `inferred_walls=true` because its base and gaps are estimated.
+
+**AI and photographs** · The default classifier, wall fitting and Poisson meshing use geometry. NVIDIA Warp accelerates texture baking. For neural building reconstruction, install the [optional NKSR worker](#optional-nvidia-nksr-worker-in-wsl2), select `NKSR (WSL2 + CUDA)` and choose `Measured surfaces`. Stage 04 reports how many meshes and buildings actually used NKSR. The advanced graph also offers RandLA-Net segmentation.
+
+The guided wall represents one visible depth at each location. It cannot resolve the space behind railings or invent windows that were never scanned. Overhead ECWs can color roofs. For wall color, use scan RGB or [registered photographs](#optional-registered-ground-level-photo-texture). [CityGaussianV2](https://github.com/Linketic/CityGaussian) supports mesh extraction from trained multi-view scenes. It would need overlapping views of the facade and camera poses, for example from [COLMAP](https://github.com/Linketic/CityGaussian/blob/main/doc/data_preparation.md). LASer does not run CityGaussian.
 
 ### Ryzen and RTX settings
 
@@ -225,12 +247,12 @@ Check printed control-point residuals. Use only accurate registration; a poor fi
 
 ## Test and tune in PowerShell
 
-Run from the LASer folder after installation. The synthetic scan contains terrain, walls, a roof and RGB colors. No external images are needed.
+Run from the LASer folder after installation. The synthetic scan contains terrain, walls, a roof and RGB colors. Look for a 65 cm projecting bay and a 45 cm recess on the side facing negative Y in Blender. No external images are needed.
 
 ```powershell
 $python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 & $python make_demo_las.py "$env:TEMP\campus_demo.las"
-.\run_windows.cmd "$env:TEMP\campus_demo.las" scene-unity
+.\run_windows.cmd "$env:TEMP\campus_demo.las" scene-blend
 & $python -m unittest discover -s tests -v
 ```
 
