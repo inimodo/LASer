@@ -16,7 +16,7 @@
 - 40 tests passed locally on Linux with CPython 3.15.3 and the private geometry helper. They cover rotated world files, image boundaries, tile ownership, inferred walls and sloped ground, canopy splitting, the ComfyUI graph, cache reuse, stage failures, CUDA selection, geometry and exports.
 - The offline ComfyUI 0.49.0 API processed a synthetic 21,825-point scan with two adjacent 10 cm GeoTIFFs. Blender 4.3.2 reopened seven objects with seven packed textures. A roof spanning both tile and image boundaries stayed one building with both colors. Both houses had grounded walls and correctly placed pivots. A Unity re-export reused all earlier stages. A texture change reused geometry and the mesh revision forced a new reconstruction.
 - Both Warp kernels compiled for SM 12.0. Their CPU execution matched the reference rasterizer. No NVIDIA hardware was available. The optional ECW packages resolved in a Windows dependency dry run. The external GDAL commands ran on a real TIFF and ECW registration was tested with a simulated decoder.
-- The previous [Windows CI run](https://github.com/inimodo/LASer/actions/runs/50297776644) validated the native installer and staged workflow. The new Windows checks include the updated launcher and inferred walls.
+- [Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50310057993) passed the installer, worker and ComfyUI bridge tests. The launcher converted a synthetic LAS to Unity and verified the worker version, Poisson selection, inferred walls, atlas device field and scene path. CI does not install the optional ECW reader.
 
 ## Remaining checks and limitations
 

@@ -11,30 +11,58 @@
 .\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
 
+## ECW and GeoTIFF folders
+
+Use an image folder separate from the output directory. LASer scans it recursively for `.ecw`, `.tif` and `.tiff`. Keep each ECW set together with one common base name, for example `area-01.ecw`, `area-01.eww` and `area-01.prj`. A single image path also works. Use one survey vintage per folder. Overlapping images in the same CRS have filename order priority and masked pixels allow the next image to fill gaps.
+
+**Windows ECW reader.** ECW compression requires a compatible decoder. If GDAL with ECW read support is already installed, LASer can use its `gdalinfo.exe` and `gdal_translate.exe`. Otherwise, after running `setup_windows.cmd`, review the [ECW terms](https://github.com/talos-gis/gdal-ecw/blob/main/LICENSE.txt) and [SDK license](https://github.com/talos-gis/gdal-ecw/blob/main/ECW5License.rtf). If your use is permitted, run `setup_ecw.cmd`. This optional installer downloads hash-pinned [GDAL tools](https://github.com/cgohlke/geospatial-wheels/releases/tag/v2025.10.25) and the [gdal-ecw plugin](https://pypi.org/project/gdal-ecw/3.11.3/) into `%LOCALAPPDATA%\LASer\ecw-3.11.4`. It checks that GDAL advertises the ECW driver. The main Python worker does not import these binaries. No ECW SDK is included in this repository.
+
+For a custom installation, set the Windows user variable `LASER_GDAL_BIN` to the **folder** containing both GDAL executables and restart ComfyUI. This overrides automatic external discovery. Otherwise LASer tries its private tools, PATH and common QGIS and OSGeo4W locations. In PowerShell, check actual decoding with your own paths.
+
+```powershell
+$bin = "$env:LOCALAPPDATA\LASer\ecw-3.11.4\osgeo"
+$env:GDAL_DRIVER_PATH = "$bin\gdalplugins"
+$env:GDAL_DATA = "$bin\data\gdal"
+$env:PROJ_DATA = "$bin\data\proj"
+& "$bin\gdalinfo.exe" "C:\Scans\Ortho\area-01.ecw"
+```
+
+If you cannot use the ECW decoder, use a GIS application that can read your survey to export georeferenced RGB GeoTIFFs. Point LASer at a separate folder containing only these TIFFs. The built-in reader handles those directly.
+
+**Registration.** The EWW world file has six values in A, D, B, E, C, F order. LASer accounts for rotation and the half-pixel offset from pixel center to corner. ECW sidecars take precedence over embedded metadata. A PRJ describes the **image** CRS. The **LAS** must have a known projected CRS in metres. Leave `lidar_crs_override` blank if the LAS header is correct. Otherwise enter its verified CRS from the survey documentation. Avoid guessing an EPSG code from the city, filename or orthophoto. Inspect aligned road corners, roof ridges and surveyed landmarks on a small crop before processing a full site.
+
+For standalone conversion the third launcher argument is the orthophoto path. The optional fourth argument is the known LAS CRS. With a correctly tagged LAS, use the following command.
+
+```powershell
+.\run_windows.cmd "C:\Scans\West Campus.las" scene-blend "C:\Scans\Ortho"
+```
+
 ## Run and debug the ComfyUI workflow
 
-Update the entire LASer folder in `ComfyUI\custom_nodes`, run `setup_windows.cmd` and restart ComfyUI. Drag a fresh [laser_scene.json](../workflows/laser_scene.json) onto the canvas. An existing saved graph keeps its original nodes and settings. If any LASer nodes are missing, confirm the new `workflow_nodes.py` is next to `__init__.py` and check the ComfyUI startup log. The six text panels use ComfyUI's built-in **Preview as Text**. The graph was tested with ComfyUI 0.49.0.
+Update the entire LASer folder, run `setup_windows.cmd` and restart ComfyUI. Load a fresh [laser_scene.json](../workflows/laser_scene.json). Existing saved graphs keep their original nodes and settings. If any nodes are missing, check that `project_nodes.py` and `workflow_nodes.py` sit next to `__init__.py` and inspect the startup log. Reports use the built-in **Preview as Text**. The API graph was tested on ComfyUI 0.49.0.
 
-| Stage | What to set | What to check in its report |
-|---|---|---|
-| 01 · Check workers | Use `Poisson (native CPU)` with `worker_python` blank. | Worker and helper Python versions, Blender location. A missing Blender installation still allows GLB and Unity. |
-| 02 · Inspect scan | Paste a LAS, LAZ or scan folder path from Explorer's **Copy as path**. | Header point count, extent, CRS and RGB availability. A missing CRS requires checking metre units yourself. |
-| 03 · Tile and classify | Start with `LAS classification` and `preview_tiles=1`. Set `0` for all tiles. | Counts include overlap. The first tile appears from above. Teal marks ground, orange buildings, green vegetation, purple props and gray unclassified points. |
-| 04 · Reconstruct meshes | Set a triangle budget per object, vegetation mode and optional LODs. | Object and triangle counts, missing tiles, placements and LODs. For sparse data try a smaller voxel or a denser crop. |
-| 05 · Bake textures | Choose the texture size. Leave imagery fields blank for LAS RGB. | Inspect the first object's UV texture, imagery coverage and warnings. Gray indicates missing color. |
-| 06 · Export scene | Choose the format and output folder. The supplied graph selects `scene-blend`. | Open the reported scene or tiles folder. Inspect `manifest.json` for object names, transforms, coverage and warnings. |
+**00 · Project inputs** holds all paths and processing parameters. Paste paths from Explorer's **Copy as path**. Use `scan_path` for one LAS/LAZ or a folder of registered scans. Set `orthophotos` to the image folder or leave blank for scan-only input. Use `preview_tiles=1` for a test and `0` for final reconstruction. Keep `worker_python` blank for the Windows installation. The only per-stage control is `revision`, used to force a rerun.
 
-**Stop at a stage.** Right-click its report panel and choose **Run Branch** or select the panel and use **Queue Selected Output Nodes**. For example, run **Worker & Blender** before entering a scan, then run **Class counts** to inspect the first tile before meshing. The normal Run button processes the full graph. The matching [API prompt](../workflows/laser_scene_api.json) has report IDs 7 through 12 in stage order. To stop after tiling, include `"partial_execution_targets": ["9"]` alongside `"prompt"` in the request to `/prompt`.
+| Stage | What to check in its report |
+|---|---|
+| 01 · Check workers | Worker and helper Python versions, Blender location, available CPU threads and atlas device. |
+| 02 · Inspect scan and imagery | Point count, extent, scan CRS and color. The decoder and image overlap check runs before meshing. |
+| 03 · Tile and classify | Inspect the top-down preview. Teal marks ground, orange buildings, green vegetation, purple props and gray unclassified points. Counts include overlap. |
+| 04 · Reconstruct objects | Check object counts, inferred walls, empty tiles, vegetation placements and LODs. |
+| 05 · Bake textures | Check the first UV texture, device, images sampled and average coverage. Neutral areas lack color evidence. |
+| 06 · Export scene | Open the reported file. Inspect `manifest.json` for object names, source tiles, transforms, inferred geometry and coverage. |
+
+**Stop at a stage.** Right-click its report panel and choose **Run Branch** or select the panel and use **Queue Selected Output Nodes**. For example, run **Workers & GPU** before entering a scan, then run **Class counts** to inspect the first tile before meshing. The normal Run button processes the full graph. The matching [API prompt](../workflows/laser_scene_api.json) uses node ID 13 for project inputs and report IDs 7 through 12 in stage order. To stop after tiling, include `"partial_execution_targets": ["9"]` alongside `"prompt"` in the request to `/prompt`.
 
 **Retry a failure.** Check the highlighted node and its error. Worker logs go to `ComfyUI\temp\laser\` by default. The report or error gives the exact log path. Correct the setting and queue again. ComfyUI can reuse earlier cached results. Change only `output_mode` to re-export the same scene. Increase a node's `revision` to force a fresh run from there, for example after replacing a camera image without changing its manifest. Each export writes a new `ComfyUI\output\campus_rebuild\run_<id>\` by default.
 
-**Temporary storage.** Stage 03 reads the whole input, even for one preview tile. Choose a small crop first. Allow free space for temporary samples, UV meshes and textures in ComfyUI's temp folder. Cache eviction or a restart can remove these files and require recomputation. Save any logs you need before restarting. For a single streaming pass use [laser_compact.json](../workflows/laser_compact.json) or the Windows launcher.
+**Temporary storage.** Stage 03 reads the whole input, even for one preview tile. Choose a small crop first. Allow free space for temporary samples, UV meshes and textures in ComfyUI's temp folder. Cache eviction or a restart can remove these files and require recomputation. Save any logs you need before restarting. The Windows launcher keeps the same stages in a temporary directory for one run. The older [compact graph](../workflows/laser_compact.json) uses less intermediate disk space and retains its original tile-based meshing.
 
 ### If the Ubuntu check fails
 
 An older **LASerScene** prompt with `NKSR` and an empty worker path asks WSL2 for the Ubuntu home directory. If `wsl.exe -d Ubuntu --exec printenv HOME` fails, the scan and Blender have not yet been opened. For Windows CPU operation, select `Poisson` and clear `worker_python`. The advanced node also needs `worker_mode=native` and `device=cpu`. The new graph uses native Windows by default.
 
-For neural reconstruction, follow the [optional NKSR setup](#optional-nvidia-nksr-worker-in-wsl2). In PowerShell, check `wsl -l -v` and run `wsl -d Ubuntu --exec printenv HOME` with the exact installed distribution name. It should print a Linux home directory. Enter that distribution on **01**, select `NKSR (WSL2 + CUDA)` and run **Worker & Blender** to check the worker and CUDA before processing the scan. The graph stops on a failed check and preserves the selected method.
+For neural reconstruction, follow the [optional NKSR setup](#optional-nvidia-nksr-worker-in-wsl2). In PowerShell, check `wsl -l -v` and run `wsl -d Ubuntu --exec printenv HOME` with the exact installed distribution name. It should print a Linux home directory. Enter that distribution in **00**, select `NKSR (WSL2 + CUDA)` and run **Workers & GPU** to check the worker and CUDA before processing the scan. The graph stops on a failed check and preserves the selected method.
 
 ### How the worker is isolated
 
@@ -68,16 +96,20 @@ The exporter streams combined geometry and textures to temporary disk. Allow spa
 
 **Migration.** The original `CampusRebuild` class and first two output slots remain available. Existing API prompts without `output_mode` still use `tiles`. In older UI workflows, select `tiles` explicitly to preserve separate files and clear any placeholder orthophoto. To reproduce the previous CLI defaults add `--output-mode tiles --preview-tiles 1 --vegetation instances`.
 
-## What the pipeline does
+## Drone reconstruction and tuning
 
-1. Streams LAS/LAZ in 500,000-point blocks; stores temporary spatial tiles on disk instead of reading the complete campus into RAM. Retains the shared local origin and source CRS in `manifest.json`.
-2. Uses existing LAS classifications (ground, buildings, vegetation) or optionally runs local RandLA-Net for unlabeled points. Connected occupied XY cells approximate separate building/prop instances per tile. Unclassified points are still reconstructed rather than discarded.
-3. Triangulates classified terrain. Native Windows uses Open3D Poisson on CPU for other surfaces. Select NVIDIA NKSR explicitly for neural reconstruction through the optional GPU worker. A failed NKSR run reports an error without changing the selected method.
-4. Filters surface triangles too far from measured data, assigns tiles by triangle centroid and performs mesh decimation.
-5. UV-unwraps each asset, projects a georeferenced RGB orthophoto onto upward/near-horizontal visible surfaces using its CRS and affine transform, optionally projects calibrated ground photographs, and falls back to original LAS RGB or neutral gray for uncovered surfaces. Exports the selected scene or individual objects, with optional separate LOD 1/2 assets.
-6. Writes a manifest with per-asset class, tile, triangles, photo/orthophoto coverage, texture size and vegetation placement metadata. `instances` vegetation mode does not produce tree models: use those approximate placements with your own foliage assets or choose `mesh`.
+- **Classification.** LASer reads LAS/LAZ in 500,000-point blocks and stores sampled tiles on disk. `LAS + drone inference` respects known classes and estimates unlabeled terrain, roofs, trees and props from relative height and local planarity. These are geometric estimates. Use `LAS classification` to disable these estimates. The advanced workflow also supports optional RandLA-Net segmentation.
+- **Objects.** Each tile owns its core samples. Connected XY cells join across tile edges and distinct canopy peaks can split touching trees. Terrain remains tiled. Reduce `object_spacing_m` below 0.6 to separate nearby houses or increase it to join sparse samples. Detached groups with fewer than 30 points are reported and skipped. Connected row houses and overlapping trees can still merge. A preview cuts objects at its outer edge.
+- **Buildings.** `Roof + inferred walls` triangulates high returns, rejects long unsupported bridges and fits straight eaves to sufficiently rectangular outlines. Walls follow the perimeter to nearby ground and extend 8 cm below it to hide small gaps. Check `footprint`, `inferred_walls`, `wall_base` and `source_tiles` in the manifest. Missing ground can leave a roof without walls. An unreliable outline goes to the selected surface mesher with a warning. Use `Measured surfaces` to disable wall completion when detailed facade scans are available. Roof overhangs, balconies, windows and courtyards need visual review.
+- **Other surfaces.** Ground uses XY triangulation. Poisson or explicitly selected NKSR reconstructs other surfaces. Small detached triangles are filtered on whole objects. Terrain seams remain approximate. Keep vegetation on `mesh` for trees in Blender. `instances` writes placement metadata only.
+- **Blender.** Whole buildings, trees and props use bottom-center pivots. Separate collections organize buildings, trees, props, terrain and other objects. World placement stays relative to the common LAS origin.
+- **Texture quality.** The image reader transforms XY between CRSs and samples bounded windows using bilinear interpolation. Steep walls and hidden surfaces are excluded from aerial projection. Registered photos can supply facade colors. Inferred walls use nearby facade RGB when available. Without evidence they remain neutral gray. Inspect `orthophotos`, `orthophoto_coverage`, `photo_coverage` and `neutral_coverage` in the manifest. Photo and orthophoto coverage can overlap. Registration, shadows and survey date differences matter.
 
-**Important:** this is a starter implementation, not a fully validated production tool. Synthetic CPU runs cover LAS input, xatlas and scene exports. RTX 5080/NKSR, Open3D-ML inference and real campus imagery still need validation. Aerial ortho cannot show authentic vertical facade appearance. Buildings spanning tiles remain pieces, not automatically joined into one building. There is no automatic Point2Building/PolyFit architectural refinement in this release, no engine importer, no baked collision mesh, and no seam-welding guarantee. The photo projection is a practical approximation, not a multi-view texture-blending system. Use a representative crop first.
+### Ryzen and RTX settings
+
+Leave `backend` on `Poisson (native CPU)` for the native Windows route. The separate `acceleration` selector controls UV rasterization. `Auto (CUDA / CPU)` uses NVIDIA Warp on CUDA device 0 with a CPU fallback. `CUDA required` stops on a missing or failed CUDA device. Check the stage 05 report or each asset's `atlas_device` to confirm actual use. Keep the NVIDIA driver current. GPU baking is independent of the optional NKSR neural mesher. CPU Poisson and spatial queries use up to 32 available logical threads.
+
+For a 16 GB RTX 5080 with 32 GB RAM, start with 30 m tiles, 2 m overlap, 0.12 m voxels, a 400,000-point cap, 40,000 triangles per object and 2048 px textures. `adaptive_textures` reduces texture size on small objects. Try 0.08 m voxels and a higher triangle budget on a dense crop before increasing the whole scan. A larger atlas cannot add detail beyond a 10 cm/pixel source. Choose separate tile outputs when Blender or combined GLB staging exceeds available memory. Hardware-specific throughput and real survey accuracy still need local measurement.
 
 ## Advanced ComfyUI workflow
 
@@ -105,7 +137,7 @@ NKSR's current source supports the PyTorch 2.7 / CUDA 12.8 toolchain; it include
    ```
 
    The script creates `$HOME/campus-env`, installs matching PyTorch and packages, clones NKSR into `$HOME/campus-nksr-src`, compiles it, and runs an import/CUDA probe. This may need many GB of download space and time; it does not change ComfyUI. If compilation fails, follow the upstream NKSR README and inspect the first compilation error. Do not mix torch-scatter wheels from different PyTorch/CUDA releases. Model weights may download on first reconstruction.
-4. In the staged graph keep the native worker installed, select `NKSR (WSL2 + CUDA)` on **01**, set `wsl_distro` and leave `wsl_python` blank for the default Ubuntu worker. Only the worker check and reconstruction use WSL2. For a custom GPU worker, set `wsl_python` to its Linux executable.
+4. In the staged graph keep the native worker installed, select `NKSR (WSL2 + CUDA)` in **00**, set `wsl_distro` and leave `wsl_python` blank for the default Ubuntu worker. Only the worker check and reconstruction use WSL2. For a custom GPU worker, set `wsl_python` to its Linux executable.
 
 In the compact node select `NKSR` and leave the worker blank for the default Ubuntu worker. In the advanced node select `WSL2`, `NKSR` and `cuda`. Choose the distro shown in `wsl -l -q`. For custom worker locations enter the Linux executable printed by setup, e.g. `/home/alex/campus-env/bin/python`. A Windows executable path in the compact node requests native execution. Native NKSR compilation on Windows is unverified.
 
@@ -137,13 +169,9 @@ Queue Prompt. Progress appears in the ComfyUI terminal/backend log. Each run cre
 
 If the original scan contains both aerial and mobile data, first ensure their registration is consistent in CloudCompare; the pipeline assumes input XYZ coordinates are already aligned. All LAS files must use a consistent projected coordinate system in metres. Only enter CRS override when you know it is the real coordinate system; the worker does not reproject or repair mismatched scans automatically.
 
-### Orthophoto limitations
-
-The GeoTIFF must contain CRS and an affine geotransform. The worker converts LAS metric XY coordinates into the raster CRS, samples the image in bounded windows, and avoids steep surfaces using mesh normals and a local upper-envelope approximation. Verify known landmarks are correctly aligned; GPS/georeferencing differences and orthorectification can cause offsets. Doorways, windows, vertical walls, shaded areas and some courtyards will need further texturing. If no LAS RGB is available, the untextured areas are deliberately gray rather than fabricated. An orthophoto can have lighting and baked shadows, so the generated base color is not a physically de-lit PBR albedo.
-
 ## Optional AI segmentation in WSL2
 
-Try the original LAS classification first. If LAS contains only class 0/1, the initial mesh will be separated geographically, not semantically. For model-based segmentation, run the **optional** isolated CPU setup in Ubuntu:
+Try the main graph’s drone inference first. The legacy advanced graph uses tile-based grouping. For model-based segmentation, run the **optional** isolated CPU setup in Ubuntu:
 
 ```bash
 bash setup_seg_wsl.sh
@@ -188,13 +216,15 @@ $python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 & $python -m unittest discover -s tests -v
 ```
 
-For unattended launches set `$env:LASER_NO_PAUSE = '1'`. Use the worker directly for advanced switches. Native Windows defaults to Poisson on CPU. Omit `--orthophoto` for scan-only input. Pass `--output` with an empty folder to choose the destination.
+For unattended launches set `$env:LASER_NO_PAUSE = '1'`. Use the legacy single-pass worker directly for advanced switches. It uses tile-based geometry and does not infer walls. Native Windows defaults to Poisson on CPU. Omit `--orthophoto` for scan-only input. Pass `--output` with an empty folder to choose the destination.
 
 ```powershell
 & $python worker.py --scan "C:\Scans\West Campus.laz" --orthophoto "C:\Scans\aerial.tif" --preview-tiles 1 --output-mode scene-glb
 ```
 
 ## Upstream references / model licenses
+
+- [NVIDIA Warp](https://github.com/NVIDIA/warp) supplies native GPU rasterization. See the [ECW reader section](#ecw-and-geotiff-folders) for separate decoder terms.
 
 - NKSR: https://github.com/nv-tlabs/NKSR (model weights have their own CC-BY-SA 4.0 licensing; review upstream terms before redistributing assets).
 - Open3D-ML: https://github.com/isl-org/Open3D-ML (check the chosen pretrained weights/dataset terms).
