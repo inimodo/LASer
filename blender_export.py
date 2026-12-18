@@ -151,7 +151,13 @@ def build(source, budget):
         for asset in row['objects']:
             name = asset['name']
             mat = create_material(name, image)
-            objects.append(create_object(scene, groups, name, source.parent / asset['geometry'], mat))
+            obj = create_object(scene, groups, name, source.parent / asset['geometry'], mat)
+            if 'reconstruction' in asset:
+                obj['LASer reconstruction'] = asset['reconstruction']
+            if 'facade_coverage' in asset:
+                obj['LASer wall scan support (%)'] = round(100*asset['facade_coverage'], 2)
+                obj['LASer facade samples'] = asset['facade_samples']
+            objects.append(obj)
         prepare_image(image, [obj.data for obj in objects], plan['max_edge_px'])
         image.filepath_raw = '//' + row['file']
         report_progress(index, len(records))

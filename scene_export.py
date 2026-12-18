@@ -155,7 +155,7 @@ class SceneExporter:
         if self.glb is not None:
             self.glb.binary.close()
 
-    def add(self, base, verts, faces, uv, image, *, lod=False):
+    def add(self, base, verts, faces, uv, image, *, lod=False, metadata=None):
         # Lower detail variants stay separate so they never overlap LOD0.
         scenes = () if lod else self.scenes
         tiles = self.tiles
@@ -177,7 +177,12 @@ class SceneExporter:
                 self.blend_images[key] = dict(file=filename, size=image.size, objects=[])
             geometry = f'mesh_{self.blend_objects:06d}.npz'
             np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv)
-            self.blend_images[key]['objects'].append(dict(name=name, geometry=geometry))
+            record = dict(name=name, geometry=geometry)
+            if metadata:
+                for field in ('reconstruction', 'facade_coverage', 'facade_samples'):
+                    if field in metadata:
+                        record[field] = metadata[field]
+            self.blend_images[key]['objects'].append(record)
             self.blend_objects += 1
         if 'obj' in scenes or 'obj' in tiles:
             texture = base.with_suffix('.png')

@@ -126,7 +126,7 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     photo_coverage = ortho_coverage = 0.
     if support_valid.any():
         available = support_valid.astype(bool)
-        walls = np.zeros(len(flat), bool) if facade is None else abs(normals[:, 2]) < .2
+        walls = np.zeros(len(flat), bool) if facade is None else abs(normals[:, 2]) <= .65
         # A roof-only flight has no evidence for wall color. Limit facade transfer
         # to nearby measured vertical returns rather than smearing roof RGB down.
         for samples, targets, distance in ((available, ~walls, np.inf),

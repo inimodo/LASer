@@ -35,6 +35,9 @@ class TestBlenderAPI(unittest.TestCase):
             self.assertEqual(len(objects), 3)
             house = objects['building_00001']
             self.assertEqual(house.users_collection[0].name, 'Buildings')
+            self.assertEqual(house['LASer reconstruction'], 'Roof + fitted facade')
+            self.assertEqual(house['LASer wall scan support (%)'], 32.5)
+            self.assertEqual(house['LASer facade samples'], 240)
             np.testing.assert_allclose(house.location, [101, 202, 7])
             np.testing.assert_allclose(house.matrix_world @ house.data.vertices[0].co, [100, 200, 7])
             self.assertEqual(len(house.data.polygons), 1)
@@ -66,7 +69,9 @@ class TestBlenderAPI(unittest.TestCase):
                 for i in range(3):
                     if i == 2:
                         image = Image.new('RGB', (512, 512), 'green')
-                    writer.add(out/f'building_{i+1:05}', verts+[i*10, 0, 0], np.array([[0, 1, 2]]), uv, image)
+                    writer.add(out/f'building_{i+1:05}', verts+[i*10, 0, 0], np.array([[0, 1, 2]]), uv, image,
+                               metadata=dict(reconstruction='Roof + fitted facade', facade_coverage=.325,
+                                             facade_samples=240))
                 writer.finish()
                 self.assertEqual(writer.blend_stats['duplicates_shared'], 1)
                 self.assertFalse((Path(spool)/'scene.glb').exists())

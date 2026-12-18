@@ -41,10 +41,10 @@ class LASerInputs:
         'backend': LASerRuntime.FIELDS['backend'],
         'acceleration': (['Auto (CUDA / CPU)', 'CUDA required', 'CPU'],
                          {'tooltip': 'Native UV rasterization on RTX. Independent of WSL2 geometry.'}),
-        'segmentation': (['LAS + drone inference', 'LAS classification', 'none'],
-                         {'tooltip': 'Drone inference estimates labels for unclassified points using elevation and planarity.'}),
-        'building_mode': (['Roof + inferred walls', 'Measured surfaces'],
-                          {'tooltip': 'Use roof edges and nearby ground to complete missing facades, or use the selected mesher.'}),
+        'segmentation': (['LAS + drone inference', 'LAS + facade repair', 'LAS classification', 'none'],
+                         {'tooltip': 'Geometric drone inference protects supplied labels. Facade repair also rechecks vegetation labels on vertical rows next to roofs.'}),
+        'building_mode': (['Scan-guided walls', 'Roof + inferred walls', 'Measured surfaces'],
+                          {'tooltip': 'Fit measured wall relief and infer gaps, extrude roof edges only, or use Measured surfaces for direct Poisson / neural NKSR building meshes.'}),
         'object_spacing_m': ('FLOAT', {'default': .6, 'min': .2, 'max': 2., 'step': .05,
                               'tooltip': 'XY cell size. Decrease to split close objects, increase to join sparse returns.'}),
         'vegetation': LASerMesh.FIELDS['vegetation'],
@@ -161,7 +161,7 @@ class LASerClassify(_ProjectStep, LASerTiles):
 
 class LASerReconstruct(_ProjectStep, LASerMesh):
     TITLE = 'LASer · Reconstruct objects'
-    DESCRIPTION = 'Group individual buildings, vegetation and props across tiles. Report inferred walls.'
+    DESCRIPTION = 'Group individual buildings, vegetation and props across tiles. Report wall support and actual NKSR use.'
     GROUP = 'mesh'
     PREVIOUS = 'tiles'
 

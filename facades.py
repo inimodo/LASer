@@ -1,0 +1,222 @@
+"""Fit one continuous, outward-facing wall to a roof ring and side returns."""
+import numpy as np
+from scipy.spatial import cKDTree
+
+from campus_core import cpu_threads
+
+
+def below_eaves(points, roof, voxel):
+    """Exclude stacked ledges below a wider, higher roof from the roof outline."""
+    step = max(.35, 2*voxel)
+    xy = np.vstack((points[:, :2], roof[:, :2]))
+    cells, cell = np.unique(np.floor(xy/step).astype(np.int64), axis=0, return_inverse=True)
+    source, at = np.split(cell.ravel(), [len(points)])
+    low, high = np.full(len(cells), np.inf), np.full(len(cells), -np.inf)
+    np.minimum.at(low, source, points[:, 2])
+    np.maximum.at(high, at, roof[:, 2])
+    # Look up coarse cells instead of letting dense wall samples outvote the roof.
+    # Require several higher neighbours so a chimney cannot erase the eave.
+    stacked = np.flatnonzero(high-low > 1.)
+    reject = np.zeros(len(roof), bool)
+    if len(stacked) and len(cells) >= 4:
+        # Include the immediate neighbours of a stack. A few centimetres of
+        # measurement noise can put the tip of a ledge in the next cell.
+        stacked = np.flatnonzero(cKDTree(cells[stacked]).query(cells)[0] <= 1.5)
+        tree = cKDTree(cells)
+        upper = np.full(len(cells), -np.inf)
+        for start in range(0, len(stacked), 10000):
+            ids = stacked[start:start+10000]
+            d, near = tree.query(cells[ids], k=min(len(cells), 80))
+            envelope = np.where(d*step < 2., high[near] - .6*d*step, -np.inf)
+            upper[ids] = np.partition(envelope, -4, axis=1)[:, -4]
+        reject = roof[:, 2] < upper[at]-.35
+    return reject
+
+
+def _runs(xy, edges, tolerance):
+    """Simplify the directed eaves into straight runs, keeping holes separate.
+
+    The original ring vertices remain shared with the roof. Only wall fitting
+    uses these straight lines, so a noisy outline need not become vertical ribs.
+    """
+    if np.bincount(edges[:, 0]).max() != 1 or np.bincount(edges[:, 1]).max() != 1:
+        return  # Pinched rings have no unambiguous successor at the pinch.
+    following = np.empty(len(xy), int)
+    following[edges[:, 0]] = edges[:, 1]
+    seen = np.zeros(len(xy), bool)
+    for first in range(len(xy)):
+        if seen[first]:
+            continue
+        ring = []
+        i = first
+        while not seen[i]:
+            ring.append(i)
+            seen[i] = True
+            i = following[i]
+        # Start and split at distant corners to avoid a seam halfway along a wall.
+        ring = np.asarray(ring)
+        corner = np.linalg.norm(xy[ring]-xy[first], axis=1).argmax()
+        ring = np.roll(ring, -corner)
+        opposite = np.linalg.norm(xy[ring]-xy[ring[0]], axis=1).argmax()
+        pending = [ring[:opposite+1], np.r_[ring[opposite:], ring[0]]]
+        while pending:
+            ids = pending.pop()
+            if len(ids) < 3:
+                continue
+            delta = xy[ids[-1]] - xy[ids[0]]
+            width = np.linalg.norm(delta)
+            if width < 1.e-6:
+                continue
+            axis = delta/width
+            normal = np.array([axis[1], -axis[0]])
+            path = xy[ids]-xy[ids[0]]
+            error = abs(path @ normal)
+            along = path @ axis
+            # A fold or sharp corner must not be fitted as a single height field.
+            if error.max() > tolerance or np.any(np.diff(along) <= 0):
+                cut = int(error[1:-1].argmax())+1
+                pending.extend((ids[:cut+1], ids[cut:]))
+            else:
+                yield ids, along, normal
+
+
+def _profile(samples, query, gap):
+    """Sample the outer supported layer in facade coordinates (along, elevation)."""
+    tree = cKDTree(samples[:, :2])
+    result = np.full(len(query), np.nan)
+    for start in range(0, len(query), 20000):
+        xy = query[start:start+20000]
+        distances, indices = tree.query(xy, k=min(len(samples), 10))
+        # Prefer the visible outer surface of a ledge over the wall behind it.
+        # A solitary outlier cannot set the depth of a cell.
+        near = distances <= np.minimum(gap, np.maximum(.24, distances[:, :1]+.16))
+        # Pick the outermost cluster of three consistent depths, never
+        # average two distinct layers into a ridge halfway between them.
+        # Outside the admissible depth range, sort missing neighbours last.
+        values = np.where(near, samples[indices, 2], -10.)
+        values.sort(axis=1)
+        layers = values[:, ::-1]
+        coherent = (layers[:, 2:] > -10.) & (layers[:, :-2]-layers[:, 2:] < .14)
+        estimate = layers[np.arange(len(xy)), coherent.argmax(axis=1)+1]
+        keep = abs(values-estimate[:, None]) < .10
+        depth = np.sum(values*keep, axis=1)/keep.sum(axis=1)
+        result[start:start+len(xy)] = np.where(coherent.any(axis=1), depth, np.nan)
+    return result
+
+
+def _levels(top, base, rows):
+    """Keep middle floors horizontal, easing into pitched eaves and sloped ground."""
+    # A pure fractional height stair-steps ledges when the terrain slopes.
+    z = np.linspace(top, base, rows+1)[1:]
+    hi, lo = np.median(top), np.median(base)
+    fraction = np.arange(1, rows+1)[:, None]/rows
+    common = np.linspace(hi, lo, rows+1)[1:, None]
+    # Only straighten where the two transition zones stay strictly monotone.
+    aligned = np.maximum(abs(top-hi), abs(base-lo)) < .20*(hi-lo)
+    z[:, aligned] = (common + np.maximum(1-4*fraction, 0)*(top[aligned]-hi)
+                     + np.maximum(4*fraction-3, 0)*(base[aligned]-lo))
+    z[-1] = base
+    return z
+
+
+def _denoise(fitted):
+    """Suppress isolated steps along a ledge, then average only within a layer."""
+    left, middle, right = fitted[:, :-2], fitted[:, 1:-1], fitted[:, 2:]
+    spike = (abs(left-right) < .08) & (abs(middle-left) > .14)
+    fitted[:, 1:-1] = np.where(spike, (left+right)*.5, middle)
+    padded = np.pad(fitted, 1, constant_values=np.nan)
+    total, count = np.zeros_like(fitted), np.zeros_like(fitted)
+    for i, j in np.ndindex(3, 3):
+        other = padded[i:i+len(fitted), j:j+fitted.shape[1]]
+        close = abs(other-fitted) <= .075
+        total += np.where(close, other, 0)
+        count += close
+    return np.divide(total, count, out=fitted, where=count > 0)
+
+
+def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget):
+    """Return successive rings from eave to ground, retaining one shared seam.
+
+    Each straight run is a single depth field. Unsupported locations follow a
+    fitted wall plane. No second full-height wall is left behind the relief.
+    """
+    xy = rim[:, :2]
+    height = rim[:, 2]-base_z
+    near, column = cKDTree(xy).query(points[:, :2], workers=cpu_threads())
+    # Keep side evidence separate from rooftops and ground. At the eave a
+    # vertical stack may share XY with the roof itself.
+    side = ((near <= 1.8) & (points[:, 2] < rim[column, 2]-.35)
+            & (points[:, 2] > base_z[column]+.18))
+    candidates = np.flatnonzero(side)
+    if len(candidates) >= 6:
+        # Reject isolated hits before fitting high-frequency wall relief.
+        distance = cKDTree(points[candidates]).query(points[candidates], k=4,
+                                                     workers=cpu_threads())[0][:, -1]
+        candidates = candidates[distance <= min(.85, max(max_gap, 3*voxel))]
+    rows = int(np.ceil(height.max()/max(.16, voxel*1.5)))
+    # Bound temporary mesh size before the normal per-object simplification.
+    limit = min(200000, max(12000, 2*budget))
+    rows = min(rows, max(1, limit//len(rim)), 512) if len(candidates) >= 6 else 1
+    grid = np.broadcast_to(rim, (rows, *rim.shape)).copy()
+    grid[:, :, 2] = _levels(rim[:, 2], base_z, rows)
+    supported = np.zeros((rows, len(rim)), bool)
+    sample_count = 0
+    # Group samples once by closest column. Avoid testing every return against
+    # every side of a complex footprint.
+    order = candidates[np.argsort(column[candidates])]
+    offsets = np.r_[0, np.cumsum(np.bincount(column[order], minlength=len(rim)))]
+    for ids, along, normal in _runs(xy, edges, max(.20, 1.5*voxel)):
+        interior = ids[1:-1]
+        line = xy[ids[0]] + np.outer(along[1:-1], [-normal[1], normal[0]])
+        grid[:, interior, :2] = line
+        if rows < 2:
+            continue
+        take = np.concatenate([order[offsets[i]:offsets[i+1]] for i in interior])
+        if len(take) < 6:
+            continue
+        delta = points[take, :2]-xy[ids[0]]
+        s = delta @ [-normal[1], normal[0]]
+        depth = delta @ normal
+        valid = (s >= 0) & (s <= along[-1]) & (abs(depth) <= 1.65)
+        if valid.sum() < 6:
+            continue
+        # At a given height, a recess is allowed to be deeper than the outer
+        # plane. At corners taper to the shared edge to avoid crossing walls.
+        samples = np.column_stack((s, points[take, 2], depth))[valid]
+        z = grid[:, interior, 2]
+        query = np.column_stack((np.broadcast_to(along[1:-1], z.shape).ravel(), z.ravel()))
+        fitted = _profile(samples, query, min(.65, max_gap)).reshape(z.shape)
+        hits = np.isfinite(fitted)
+        if np.count_nonzero(hits.any(axis=0)) < 2:
+            continue
+        fitted = _denoise(fitted)
+        sample_count += len(samples)
+        supported[:, interior] = hits
+        # Extend a consistent setback through small blind spots. Sparse rows
+        # of balconies alone are not evidence of a full-height setback.
+        baseline = np.zeros(len(interior))
+        strong = hits.mean(axis=0) >= .5
+        if strong.any():
+            baseline[strong] = np.nanmedian(fitted[:, strong], axis=0)
+        fitted = np.where(hits, fitted, baseline)
+        room = .8*np.minimum(along[1:-1], along[-1]-along[1:-1])
+        grid[:, interior, :2] += np.clip(fitted, -room, room)[:, :, None]*normal
+    # Estimate supported area in the unrolled wall chart, before decimation.
+    a, b = edges.T
+    weights = np.linalg.norm(xy[a]-xy[b], axis=1)*(height[a]+height[b])*.5
+    support = supported.mean(axis=0)
+    coverage = np.average((support[a]+support[b])*.5, weights=weights)
+    # Do not tessellate every floor if the scan contains only a few ledges.
+    occupied = supported.any(axis=1)
+    keep = occupied.copy()
+    keep[:-1] |= occupied[1:]
+    keep[1:] |= occupied[:-1]
+    keep[-1] = True
+    grid = grid[keep]
+    if len(grid) == 1 and np.any(abs(grid[0, :, :2]-xy) > .01):
+        # Transition under the eave once instead of draping outline noise
+        # down a full storey. The rest of an unobserved wall stays planar.
+        collar = grid.copy()
+        collar[0, :, 2] = rim[:, 2]-np.minimum(.18, .5*height)
+        grid = np.concatenate((collar, grid))
+    return grid, sample_count, float(coverage)

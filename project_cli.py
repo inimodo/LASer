@@ -23,7 +23,7 @@ def build(scan, mode, orthophotos='', lidar_crs='', *, output=None, tile_size=30
         tiles = execute('tiles', scan_folder=source, tile_size=tile_size, overlap=2, voxel=.12,
                         max_points=400000, preview_tiles=0, segmentation='LAS + drone inference')
         meshes = execute('mesh', tiles_folder=tiles, method='Poisson', device='cpu', triangle_budget=40000,
-                         max_gap=.7, vegetation='mesh', lods=False, building_mode='Roof + inferred walls',
+                         max_gap=.7, vegetation='mesh', lods=False, building_mode='Scan-guided walls',
                          object_spacing=.6)
         baked = execute('bake', tiles_folder=tiles, mesh_folder=meshes, orthophoto=str(orthophotos),
                         lidar_crs=lidar_crs, photos='', texture_size=texture_size, adaptive_textures=True,

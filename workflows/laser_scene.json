@@ -82,7 +82,7 @@
         "Poisson (native CPU)",
         "Auto (CUDA / CPU)",
         "LAS + drone inference",
-        "Roof + inferred walls",
+        "Scan-guided walls",
         0.6,
         "mesh",
         "2048",
@@ -427,14 +427,14 @@
     {
       "id": 10,
       "type": "PreviewAny",
-      "title": "Objects & inferred walls",
+      "title": "Objects & wall support",
       "pos": [
         1645,
         720
       ],
       "size": [
-        435,
-        158
+        505,
+        210
       ],
       "flags": {},
       "order": 10,
@@ -467,7 +467,7 @@
       "title": "05   Bake textures",
       "pos": [
         1440,
-        940
+        995
       ],
       "size": [
         295,
@@ -521,7 +521,7 @@
       "title": "Texture coverage",
       "pos": [
         1805,
-        940
+        995
       ],
       "size": [
         435,
@@ -558,7 +558,7 @@
       "title": "06   Export scene",
       "pos": [
         1765,
-        1150
+        1205
       ],
       "size": [
         295,
@@ -622,7 +622,7 @@
       "title": "Files & warnings",
       "pos": [
         2130,
-        1150
+        1205
       ],
       "size": [
         435,
@@ -720,7 +720,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Teal · ground    Orange · buildings\nGreen · vegetation    Purple · props\nGray · unclassified\n\nWalls below roof edges are inferred. Without visible facade RGB or registered photos they remain neutral."
+        "Teal · ground    Orange · buildings\nGreen · vegetation    Purple · props\nGray · unclassified\n\nCheck wall support in 04. Gaps are inferred. If wall strips appear as trees, try LAS + facade repair in 00. For NKSR on buildings select Measured surfaces."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"

@@ -27,11 +27,56 @@ def _fill(values):
     return values[tuple(nearest)]
 
 
+def _wall_columns(points):
+    """Look for thin rows of returns repeated at several heights, unlike a crown."""
+    cells, shape = _grid(points, .25)
+    lo, hi = np.full(shape, np.inf), np.full(shape, -np.inf)
+    np.minimum.at(lo, cells, points[:, 2])
+    np.maximum.at(hi, cells, points[:, 2])
+    mid = (points[:, 2] > lo[cells]+.55) & (points[:, 2] < hi[cells]-.55)
+    stacks = np.zeros(shape, bool)
+    stacks[tuple(axis[mid] for axis in cells)] = True
+    stacks &= (hi-lo) >= 1.8
+    # Measure cross-wall scatter in *all* neighbouring occupied cells. Looking
+    # only at tall stacks would mistake the outline of a hollow crown for a wall.
+    occupied = np.isfinite(hi)
+    repeated = stacks[occupied]
+    if repeated.sum() < 3:
+        return np.zeros(len(points), bool)
+    xy = points[:, :2].astype(float)
+    uv = np.ravel_multi_index(cells, shape)
+    _, group = np.unique(uv, return_inverse=True)
+    group = group.ravel()
+    centers = np.column_stack([np.bincount(group, weights=t) for t in xy.T])/np.bincount(group)[:, None]
+    tree = cKDTree(centers)
+    dist, near = tree.query(centers[repeated], k=min(32, len(centers)))
+    inside = dist <= .72
+    count = inside.sum(axis=1)
+    delta = (centers[near]-centers[repeated, None]) * inside[:, :, None]
+    mean = delta.sum(axis=1) / count[:, None]
+    cov = (delta.transpose(0, 2, 1) @ delta) / count[:, None, None] - mean[:, :, None]*mean[:, None, :]
+    minor, major = np.linalg.eigvalsh(cov).T
+    line = ((inside & repeated[near]).sum(axis=1) >= 3) & (major >= .04) & (minor < .008)
+    aligned = np.zeros(shape, bool)
+    aligned[stacks] = line
+    return nd.binary_dilation(aligned)[cells]
+
+
 def drone_labels(xyz, labels):
-    """Estimate terrain and elevated, locally planar roofs only on unlabeled returns."""
+    return classify_drone(xyz, labels)[0]
+
+
+def classify_drone(xyz, labels, *, repair=False):
+    """Estimate classes and link stacked facade returns to their supporting roof.
+
+    Original labels are protected unless the user opts into vegetation repair.
+    Links affect instance ownership only. XYZ and colors stay at their scan positions.
+    """
     unknown = labels == 0
-    if not unknown.any() or len(xyz) < 50:
-        return labels
+    eligible = unknown | (labels == 2) | ((labels == 3) & repair)
+    empty = np.empty((0, 2), np.int32)
+    if not eligible.any() or len(xyz) < 50:
+        return labels, empty
     cells, shape = _grid(xyz, .6)
     high = np.full(shape, -np.inf)
     np.maximum.at(high, cells, xyz[:, 2])
@@ -64,10 +109,30 @@ def drone_labels(xyz, labels):
     patches, _ = nd.label(planar)
     large = (np.bincount(patches.ravel())[patches] >= 8) & planar
     roofs = elevated & nd.binary_dilation(large, iterations=2)
+    if (large & elevated).any():
+        # A lower crown beside a tall building is not part of its roof.
+        local = _fill(np.where(large & elevated, high, np.nan))
+        roofs &= abs(high-local) < 1.5
     result[unknown & (height >= .35)] = 4
     result[unknown & (height >= .35) & elevated[cells]] = 3
     result[unknown & (height >= .35) & roofs[cells]] = 2
-    return result
+    # A row of balconies outside the footprint used to become a separate tree.
+    # Anchor to the upper envelope of broad roofs, never to the low returns.
+    anchors = np.flatnonzero((result == 2) & large[cells] & (xyz[:, 2] >= high[cells]-.25))
+    candidates = np.flatnonzero(eligible & ((result == 3) | (result == 4)
+                                            | ((result == 2) & ~roofs[cells])))
+    if not len(anchors) or len(candidates) < 9:
+        return result, empty
+    d, near = cKDTree(xyz[anchors, :2]).query(xyz[candidates, :2])
+    support = anchors[near]
+    close = (d < 3.75) & (xyz[candidates, 2] < xyz[support, 2]-.35)
+    candidates, support = candidates[close], support[close]
+    if len(candidates) < 9:
+        return result, empty
+    aligned = _wall_columns(xyz[candidates]) & (d[close] < 3.)
+    links = np.column_stack((candidates[aligned], support[aligned])).astype(np.int32)
+    result[links[:, 0]] = 2
+    return result, links
 
 
 def crowns(points):
@@ -108,7 +173,7 @@ def crowns(points):
     return np.split(np.argsort(ids), np.cumsum(np.bincount(ids))[:-1])
 
 
-def _components(xyz, labels, key, size, spacing):
+def _components(xyz, labels, key, size, spacing, links):
     """Only the owning tile contributes any given point, even when overlaps are enabled."""
     owned = np.all(tile_indices(xyz, size) == key, axis=1)
     for label in KINDS:
@@ -116,7 +181,11 @@ def _components(xyz, labels, key, size, spacing):
         if not len(ids):
             continue
         # A shared global grid lets adjacent tiles agree on the occupied cells.
-        cells = np.floor(xyz[ids, :2]/spacing).astype(np.int64)
+        xy = xyz[ids, :2]
+        if label == 2 and len(links):
+            source, target = links[owned[links[:, 0]]].T
+            xy[np.searchsorted(ids, source)] = xyz[target, :2]
+        cells = np.floor(xy/spacing).astype(np.int64)
         offset = cells.min(axis=0)
         local = cells-offset
         grid = np.zeros(local.max(axis=0)+1, bool)
@@ -125,8 +194,9 @@ def _components(xyz, labels, key, size, spacing):
         parts = regions[tuple(local.T)]
         order = np.argsort(parts)
         for group in np.split(order, np.cumsum(np.bincount(parts)[1:])[:-1]):
-            xy = xyz[ids[group], :2] - np.array(key)*size
-            border = np.any((xy < spacing*2) | (xy > size-spacing*2), axis=1)
+            position = xy[group] - np.array(key)*size
+            margin = max(spacing*2, 3.) if label == 2 else spacing*2
+            border = np.any((position < margin) | (position > size-margin), axis=1)
             yield label, ids[group], np.unique(cells[group[border]], axis=0)
 
 
@@ -146,8 +216,9 @@ class ObjectIndex:
         for key in keys:
             with np.load(tile_path(args.tiles_folder, key)) as tile:
                 xyz, labels = tile['xyz'], tile['labels']
+                links = tile.get('facade_links', ())
             membership = np.full(len(xyz), -1, dtype=np.int32)
-            for label, ids, cells in _components(xyz, labels, key, args.tile_size, args.object_spacing):
+            for label, ids, cells in _components(xyz, labels, key, args.tile_size, args.object_spacing, links):
                 part = len(parent)
                 parent.append(part)
                 parts.append((label, key, len(ids)))

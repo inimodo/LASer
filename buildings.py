@@ -1,19 +1,22 @@
-"""Reconstruct the measured upper roof surface and explicitly inferred facades."""
+"""Reconstruct roofs, fit side returns and mark inferred geometry."""
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, Delaunay, QhullError, cKDTree
 
 from campus_core import cpu_threads
+from facades import below_eaves, fit_walls
 
 
-def _roof_samples(points, voxel):
+def _roof_samples(points, voxel, guided):
     # Use the highest return per XY cell. Reject isolated spikes and vertical-wall
     # returns below neighbouring eaves. Keep original world positions and slopes.
     cell = np.floor(points[:, :2]/max(voxel, .12)).astype(np.int64)
     order = np.argsort(-points[:, 2], kind='stable')
     _, ids = np.unique(cell[order], axis=0, return_index=True)
     roof = points[order[ids]].astype(float)
+    if guided and len(roof) >= 10:
+        roof = roof[~below_eaves(points, roof, voxel)]
     if len(roof) < 10:
         return None
     d, near = cKDTree(roof[:, :2]).query(roof[:, :2], k=9, workers=cpu_threads())
@@ -106,9 +109,15 @@ def _straighten(roof, faces, area, voxel):
     return regular, tri, float(np.prod(hi-lo))
 
 
-def building_shell(points, ground, voxel):
+def facade_mask(points, roof):
+    """Exclude the upper surface even on lower roof wings and sloping roofs."""
+    nearest = cKDTree(roof[:, :2]).query(points[:, :2], workers=cpu_threads())[1]
+    return points[:, 2] < roof[nearest, 2]-.35
+
+
+def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000):
     """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
-    roof = _roof_samples(points, voxel)
+    roof = _roof_samples(points, voxel, guided)
     if roof is None:
         return None
     result = _roof_triangles(roof, voxel)
@@ -124,7 +133,8 @@ def building_shell(points, ground, voxel):
     perimeter, ids = np.unique(boundary.ravel(), return_inverse=True)
     rim = roof[perimeter]
     stats = dict(roof_area_m2=round(area, 2), inferred_walls=False, wall_base=None,
-                 footprint='fitted rectangle' if regular else 'sampled outline', roof_vertices=len(roof))
+                 footprint='fitted rectangle' if regular else 'sampled outline', roof_vertices=len(roof),
+                 facade_samples=0, facade_coverage=0.)
     if len(ground) < 6:
         return roof, faces, stats
     distances, neighbors = cKDTree(ground[:, :2]).query(
@@ -139,13 +149,22 @@ def building_shell(points, ground, voxel):
         elevation[~nearby] = elevation[nearby][close]
     if np.median(rim[:, 2]-elevation) < 1.5:
         return None
-    base = rim.copy()
-    base[:, 2] = np.minimum(elevation - .08, rim[:, 2] - .05)
-    a, b = boundary.T
-    c, d = (ids.reshape(-1, 2) + len(roof)).T
-    # Attach each quad directly to its roof edge, facing outwards. A small skirt
-    # below the terrain hides sub-sample gaps on sloping ground.
+    base_z = np.minimum(elevation - .08, rim[:, 2] - .05)
+    edges = ids.reshape(-1, 2)
+    if guided:
+        sides = points[facade_mask(points, roof)]
+        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget)
+        stats.update(facade_samples=count, facade_coverage=round(coverage, 4))
+    else:
+        rings = rim[None].copy()
+        rings[0, :, 2] = base_z
+    # The upper row references the actual roof vertices. Every lower row
+    # shares edges with the next, including around courtyard openings.
+    rows = np.arange(rings.shape[0]*len(rim)).reshape(-1, len(rim)) + len(roof)
+    index = np.vstack((perimeter, rows))
+    a, b = index[:-1, edges].reshape(-1, 2).T
+    c, d = index[1:, edges].reshape(-1, 2).T
     walls = np.vstack((np.column_stack((a, c, d)), np.column_stack((a, d, b))))
     stats.update(inferred_walls=True, wall_base='nearby ground samples', wall_edges=len(boundary),
                  ground_range_m=[round(float(t), 3) for t in (elevation.min(), elevation.max())])
-    return np.vstack((roof, base)), np.vstack((faces, walls)), stats
+    return np.vstack((roof, rings.reshape(-1, 3))), np.vstack((faces, walls)), stats

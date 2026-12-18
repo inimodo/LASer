@@ -11,8 +11,8 @@ import numpy as np
 from PIL import Image
 
 from blend_budget import DEFAULT_BUDGET_MIB, describe
-from campus_core import cpu_threads, spatial_sample
-from instances import drone_labels, tile_path
+from campus_core import cpu_threads, spatial_sample, tile_indices
+from instances import classify_drone, tile_path
 from geometry_session import geometry_session
 from scene_export import SceneExporter
 from worker import (bake_texture, check_coverage, get_tile, inspect_scan, laser_classes,
@@ -69,7 +69,7 @@ def tiles(args, work):
         raise ValueError('Overlap must be less than half the tile size.')
     source = Path(read_info(args.scan_folder)['scan'])
     counts = Counter()
-    inferred = 0
+    inferred = linked = repaired = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
         spool = Path(raw)
         origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points)
@@ -79,27 +79,38 @@ def tiles(args, work):
         for i, key in enumerate(selected, 1):
             xyz, colors, cls, valid = get_tile(spool, key, args.tile_size, args.overlap, args.voxel, args.max_points)
             labels = laser_classes(cls) if args.segmentation != 'none' else np.zeros_like(cls)
-            if args.segmentation == 'LAS + drone inference':
+            links = np.empty((0, 2), np.int32)
+            if args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
                 prior = labels
-                labels = drone_labels(xyz, labels)
-                inferred += int(np.count_nonzero(labels != prior))
+                labels, links = classify_drone(xyz, labels, repair=args.segmentation == 'LAS + facade repair')
+                inferred += int(np.count_nonzero((prior == 0) & (labels != 0)))
+                # An overlap can see the same balcony from several tiles.
+                source_ids = links[:, 0]
+                owned = np.all(tile_indices(xyz[source_ids], args.tile_size) == key, axis=1)
+                linked += int(owned.sum())
+                repaired += int(np.count_nonzero(prior[source_ids[owned]] == 3))
             if i == 1:
                 tile_preview(work / 'preview.png', xyz, labels)
             amounts = np.bincount(labels, minlength=5)
             counts.update(dict(zip(('Other', 'Terrain', 'Buildings', 'Vegetation', 'Props'), map(int, amounts))))
-            np.savez(tile_path(work, key), xyz=xyz, colors=colors, labels=labels, valid=valid)
+            np.savez(tile_path(work, key), xyz=xyz, colors=colors, labels=labels, valid=valid,
+                     facade_links=links)
             progress(i, len(selected), f'Tile {key} · {len(xyz):,} samples')
     info = dict(origin_lidar_xyz=origin.tolist(), crs=crs, units='metres', obj_axes='Z-up',
                 glb_axes='Y-up', glb_from_local_xyz=['x', 'z', '-y'], input_points=count,
                 tile_count=len(keys), selected_tile_count=len(selected), keys=selected,
                 has_rgb=rgb, tile_size=args.tile_size, voxel=args.voxel, max_points=args.max_points,
                 segmentation=args.segmentation, overlap=args.overlap, inferred_samples=inferred,
+                linked_facade_samples=linked, repaired_vegetation_samples=repaired,
                 scan_bounds=read_info(args.scan_folder).get('bounds'))
     summary = (f'{len(selected):,} / {len(keys):,} tiles selected\n'
                f'{sum(counts.values()):,} samples incl. overlap\n' +
                '\n'.join(f'{k}: {v:,}' for k, v in counts.items() if v))
     if inferred:
         summary += f'\n{inferred:,} inferred sample labels'
+    if args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
+        summary += (f'\nGeometric classification · {linked:,} facade returns linked to roofs'
+                    f'\n{repaired:,} supplied vegetation labels changed (excluding overlap)')
     return summary, info
 
 
@@ -116,7 +127,7 @@ def _store_mesh(work, info, entry, levels):
 
 
 def _objects(args, keys, build, work, tmp, info):
-    from buildings import building_shell
+    from buildings import building_shell, facade_mask
     from instances import KINDS, ObjectIndex
     log('Grouping objects across tile boundaries')
     index = ObjectIndex(keys, args, tmp)
@@ -133,19 +144,25 @@ def _objects(args, keys, build, work, tmp, info):
         entry['class'] = 'vegetation' if label == 3 else kind
         shell = None
         extra = {}
-        if label == 2 and args.building_mode == 'Roof + inferred walls':
-            completed = building_shell(xyz, ground, args.voxel)
+        guided = args.building_mode == 'Scan-guided walls'
+        if label == 2 and (guided or args.building_mode == 'Roof + inferred walls'):
+            completed = building_shell(xyz, ground, args.voxel, guided=guided, max_gap=args.max_gap,
+                                       budget=args.triangle_budget)
             if completed is None:
                 info['warnings'].append(f'{name}: no reliable roof footprint. Using {args.method} on the samples.')
             else:
-                shell = completed[:2]
-                entry.update(completed[2], reconstruction='Roof triangulation')
-                if entry['inferred_walls']:
-                    from scipy.spatial import cKDTree
-                    roof = shell[0][:entry['roof_vertices']]
-                    nearest = cKDTree(roof[:, :2]).query(xyz[:, :2], workers=cpu_threads())[1]
-                    extra['facade'] = xyz[:, 2] < roof[nearest, 2] - .35
+                vertices, faces, stats = completed
+                side = facade_mask(xyz, vertices[:stats['roof_vertices']])
+                if stats['inferred_walls']:
+                    shell = vertices, faces
+                    method = 'Roof + fitted facade' if stats['facade_samples'] else 'Roof + inferred walls'
+                    entry.update(stats, reconstruction=method)
+                    extra['facade'] = side
+                elif guided and side.sum() >= 30:
+                    info['warnings'].append(f'{name}: no nearby ground. Using {args.method} on the roof and side returns.')
                 else:
+                    shell = vertices, faces
+                    entry.update(stats, reconstruction='Roof triangulation')
                     info['warnings'].append(f'{name}: no reliable ground near the roof. Wall base unknown.')
         points, = spatial_sample(xyz, args.voxel, args.max_points)
         if shell is None and len(points) < 30:
@@ -192,12 +209,27 @@ def mesh(args, work):
     assets = info['assets']
     counts = Counter(a['class'] for a in assets)
     completed = sum(bool(a.get('inferred_walls')) for a in assets)
+    fitted = [a for a in assets if a.get('facade_samples')]
+    info['reconstruction_counts'] = dict(Counter(a['reconstruction'] for a in assets))
+    neural = info['reconstruction_counts'].get('NKSR', 0)
+    neural_buildings = sum(a['class'] == 'building' and a['reconstruction'] == 'NKSR' for a in assets)
+    if completed > len(fitted) and info.get('building_mode') == 'Scan-guided walls':
+        info['warnings'].append(f'{completed-len(fitted)} building(s) lack usable side returns. '
+                                'Their walls follow the roof outline.')
     summary = (f'{len(assets):,} objects · {sum(a["triangles"] for a in assets):,} triangles\n'
-               f'{counts["building"]} buildings · {completed} with inferred walls\n'
+               f'{counts["building"]} buildings · {len(fitted)} with fitted relief · '
+               f'{completed-len(fitted)} with only inferred walls\n'
+               f'NKSR (AI) · {neural} meshes including {neural_buildings} buildings\n'
                f'{counts["vegetation"]} vegetation meshes · {counts["prop"]} props\n'
                f'{len(info["tiles_without_mesh"])} tiles without meshes\n'
                f'{len(info["vegetation_instances"])} foliage placements\n'
                f'{sum(len(a["lods"]) for a in assets)} extra LODs')
+    if fitted:
+        coverage = np.mean([a['facade_coverage'] for a in fitted])
+        sparse = sum(a['facade_coverage'] < .10 for a in fitted)
+        summary += f'\nMean scan support on fitted facades: {coverage:.1%} · gaps inferred'
+        if sparse:
+            summary += f'\n{sparse} fitted building(s) have under 10% wall support'
     return summary, info
 
 
@@ -316,7 +348,7 @@ def export(args, work):
                 for name, level, target in variants(asset):
                     with Image.open(Path(args.bake_folder) / (name + '.png')) as image:
                         target.update(writer.add(out / name, *geometry(args.mesh_folder, name), image,
-                                                 lod=bool(level)))
+                                                 lod=bool(level), metadata=asset))
                 progress(i, len(info['assets']), f'Exported {asset["name"]}')
             info['scenes'] = writer.finish()
         if 'unity' in info['scenes']:
