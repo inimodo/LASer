@@ -277,7 +277,7 @@ def main(args):
             if 'unity' in manifest['scenes']:
                 manifest['unity_from_local_xyz'] = ['x', 'z', 'y']
             if 'blend' in manifest['scenes']:
-                manifest['blend_from_local_xyz'] = ['x', 'y', 'z']
+                exporter.record_blender(manifest)
             for scene in manifest['scenes'].values():
                 log(f'Scene: {out / scene}')
         manifest['status']='complete'; save(); log(f'Finished: {len(manifest["assets"])} assets in {out}')

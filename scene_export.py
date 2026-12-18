@@ -1,4 +1,5 @@
 """Write named LOD0 objects incrementally. Only metadata grows with scene size."""
+import hashlib
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 
 import numpy as np
 
+from blend_budget import DEFAULT_BUDGET_MIB
 from campus_core import obj_export, obj_geometry
 
 
@@ -114,12 +116,25 @@ def find_blender():
     return max(candidates)[2] if candidates else None
 
 
+def run_blender(blender, operation, source, destination, budget_mib):
+    script = Path(__file__).with_name('blender_export.py')
+    subprocess.run([blender, '--background', '--factory-startup', '--disable-autoexec',
+                    '--python-exit-code', '1', '--python', str(script), '--', operation,
+                    str(source), str(destination), str(budget_mib)], check=True)
+    if not destination.is_file():
+        raise RuntimeError(f'Blender returned without saving {destination}')
+
+
 class SceneExporter:
-    def __init__(self, out, spool, mode):
+    def __init__(self, out, spool, mode, *, blender_texture_budget_mib=DEFAULT_BUDGET_MIB):
         self.out, self.spool = out, spool
         self.scenes, self.tiles = MODES[mode]
         self.offset = 0
         self.glb = None
+        self.blender_texture_budget_mib = blender_texture_budget_mib
+        self.blend_stats = None
+        self.blend_images = {}
+        self.blend_objects = 0
 
     def __enter__(self):
         if 'unity' in self.scenes:
@@ -128,11 +143,11 @@ class SceneExporter:
         if 'blend' in self.scenes:
             self.blender = find_blender()
             if not self.blender:
-                raise RuntimeError('Install Blender 4.x in the worker environment and add blender '
+                raise RuntimeError('Install Blender 4.x or 5.x in the worker environment and add blender '
                                    'to PATH or set LASER_BLENDER to its executable.')
         if 'obj' in self.scenes:
             (self.spool / 'scene.obj').write_text('mtllib scene.mtl\n', encoding='utf-8')
-        if 'glb' in self.scenes or 'blend' in self.scenes:
+        if 'glb' in self.scenes:
             self.glb = Glb((self.spool / 'scene.bin').open('w+b'))
         return self
 
@@ -152,6 +167,18 @@ class SceneExporter:
         buf = io.BytesIO()
         image.save(buf, format='PNG')
         png = buf.getvalue()
+        if 'blend' in scenes:
+            # One file per mesh. Never make Blender hold a combined glTF buffer,
+            # the decoded scene and all decompressed images at the same time.
+            key = hashlib.sha256(png).digest()
+            if key not in self.blend_images:
+                filename = f'atlas_{len(self.blend_images):06d}.png'
+                (self.spool / filename).write_bytes(png)
+                self.blend_images[key] = dict(file=filename, size=image.size, objects=[])
+            geometry = f'mesh_{self.blend_objects:06d}.npz'
+            np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv)
+            self.blend_images[key]['objects'].append(dict(name=name, geometry=geometry))
+            self.blend_objects += 1
         if 'obj' in scenes or 'obj' in tiles:
             texture = base.with_suffix('.png')
             texture.write_bytes(png)
@@ -177,14 +204,23 @@ class SceneExporter:
             files['glb'] = name + '.glb'
         return files
 
+    def record_blender(self, info):
+        """Keep bake resolution separate from the packed Blender texture size."""
+        info['blend_from_local_xyz'] = ['x', 'y', 'z']
+        info['blend_textures'] = self.blend_stats
+        info['blend_viewport'] = 'Solid with vertex colors'
+        for asset in info['assets']:
+            asset['blender_texture_size'] = min(asset['texture_size'], self.blend_stats['max_edge_px'])
+
     def finish(self):
         if self.glb is not None:
             self.glb.write(self.spool / 'scene.glb')
         if 'blend' in self.scenes:
-            script = Path(__file__).with_name('blender_export.py')
-            subprocess.run([self.blender, '--background', '--factory-startup', '--disable-autoexec',
-                            '--python-exit-code', '1', '--python', str(script), '--',
-                            str(self.spool / 'scene.glb'), str(self.spool / 'scene.blend')], check=True)
+            source = self.spool / 'blend_index.json'
+            source.write_text(json.dumps(list(self.blend_images.values())), encoding='utf-8')
+            run_blender(self.blender, 'build', source, self.spool / 'scene.blend', self.blender_texture_budget_mib)
+            self.blend_stats = json.loads((self.spool / 'blend_stats.json').read_text(encoding='utf-8'))
+            self.blend_stats['duplicates_shared'] = self.blend_objects - len(self.blend_images)
         if 'unity' in self.scenes:
             (self.spool / 'Unity').replace(self.out / 'Unity')
             return {'unity': 'Unity/scene.unity'}

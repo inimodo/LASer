@@ -1,70 +1,217 @@
-"""Run inside Blender in background mode, with an embedded GLB as input."""
+"""Build or recover a LASer scene in background Blender, without drawing the file."""
+from collections import defaultdict
+import json
+from pathlib import Path
+import struct
 import sys
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
+import numpy as np
+
+# Blender runs --python scripts without adding their parent to sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blend_budget import describe, fit, texture_plan
 
 
-def organize(scene, meshes):
-    """Give independently reconstructed objects useful pivots without moving the scene."""
-    groups = {}
-    for obj in meshes:
-        kind = obj.name.split('_')[0]
-        group = {'building': 'Buildings', 'tree': 'Trees', 'prop': 'Props'}.get(kind)
-        if group:
-            corners = [Vector(v) for v in obj.bound_box]
-            lo = Vector(tuple(map(min, zip(*corners))))
-            hi = Vector(tuple(map(max, zip(*corners))))
-            pivot = (lo + hi) / 2
-            pivot.z = lo.z
-            if obj.data.users > 1:
-                obj.data = obj.data.copy()
-            obj.data.transform(Matrix.Translation(-pivot))
-            obj.matrix_world = obj.matrix_world @ Matrix.Translation(pivot)
-        else:
-            group = 'Terrain' if 'terrain' in obj.name else 'Other'
-        if group not in groups:
-            collection = bpy.data.collections.new(group)
-            scene.collection.children.link(collection)
-            groups[group] = collection
-        original = list(obj.users_collection)
-        groups[group].objects.link(obj)
-        for collection in original:
-            collection.objects.unlink(obj)
+def create_object(scene, groups, name, geometry, material):
+    """Import one indexed Z-up mesh at a time, keeping each object's pivot local."""
+    with np.load(geometry, allow_pickle=False) as arrays:
+        vertices = np.ascontiguousarray(arrays['verts'], dtype=np.float32)
+        indices = np.ascontiguousarray(arrays['faces'], dtype=np.int32).ravel()
+        uvs = np.ascontiguousarray(arrays['uv'], dtype=np.float32)
+    group = {'building': 'Buildings', 'tree': 'Trees', 'prop': 'Props'}.get(name.split('_')[0])
+    pivot = np.zeros(3, dtype=np.float32)
+    if group:
+        lo, hi = vertices.min(axis=0), vertices.max(axis=0)
+        pivot[:2] = (lo[:2]+hi[:2])*.5
+        pivot[2] = lo[2]
+        vertices -= pivot
+    else:
+        group = 'Terrain' if 'terrain' in name else 'Other'
+    if group not in groups:
+        groups[group] = bpy.data.collections.new(group)
+        scene.collection.children.link(groups[group])
+
+    mesh = bpy.data.meshes.new(name)
+    mesh.vertices.add(len(vertices))
+    mesh.vertices.foreach_set('co', vertices.ravel())
+    mesh.loops.add(len(indices))
+    mesh.loops.foreach_set('vertex_index', indices)
+    mesh.polygons.add(len(indices)//3)
+    mesh.polygons.foreach_set('loop_start', np.arange(0, len(indices), 3, dtype=np.int32))
+    mesh.update(calc_edges=True)
+    layer = mesh.uv_layers.new(name='UVMap', do_init=False)
+    layer.uv.foreach_set('vector', uvs[indices].ravel())
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = pivot
+    groups[group].objects.link(obj)
+    return obj
+
+
+def create_material(name, image):
+    material = bpy.data.materials.new(name)
+    if bpy.app.version < (5, 0, 0):
+        material.use_nodes = True
+    nodes = material.node_tree.nodes
+    surface = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+    surface.inputs['Roughness'].default_value = 1.
+    texture = nodes.new('ShaderNodeTexImage')
+    texture.location = (surface.location.x - 340, surface.location.y)
+    texture.image = image
+    nodes.active = texture
+    material.node_tree.links.new(texture.outputs['Color'], surface.inputs['Base Color'])
+    return material
+
+
+def preview(mesh, pixels):
+    """Four bytes per vertex. The shader still uses the original UVs and image."""
+    if not mesh.uv_layers.active or not mesh.loops:
+        return
+    uv = np.empty((len(mesh.loops), 2), dtype=np.float32)
+    mesh.uv_layers.active.uv.foreach_get('vector', uv.ravel())
+    indices = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get('vertex_index', indices)
+    # Blender pixels and UV coordinates share a bottom-left origin.
+    height, width = pixels.shape[:2]
+    uv = np.clip(uv * [width, height], [0, 0], [width-1, height-1]).astype(np.int32)
+    rgba = np.ones((len(mesh.vertices), 4), dtype=np.float32)
+    rgba[indices] = pixels[uv[:, 1], uv[:, 0]]
+    layer = mesh.color_attributes.get('LASer preview')
+    if layer is None:
+        layer = mesh.color_attributes.new(name='LASer preview', type='BYTE_COLOR', domain='POINT')
+    if layer.domain == 'POINT':
+        # LASer PNGs are byte-backed sRGB. foreach_get returns their encoded values.
+        layer.data.foreach_set('color_srgb', rgba.ravel())
+        mesh.color_attributes.active_color = layer
+
+
+def prepare_image(image, meshes, edge):
+    """Decode at most one atlas at a time, including when recovering a large file."""
+    try:
+        size = tuple(image.size)
+        if min(size) <= 0:
+            raise ValueError(f'Cannot read texture {image.name}')
+        if max(size) > edge:
+            image.scale(*fit(size, edge))
+        if image.is_dirty or not image.packed_file:
+            image.pack()
+        if not image.packed_file:
+            raise RuntimeError(f'Could not pack {image.name}')
+        width, height = image.size
+        pixels = np.empty((height, width, 4), np.float32)
+        image.pixels.foreach_get(pixels.ravel())
+        for mesh in meshes:
+            preview(mesh, pixels)
+    finally:
+        image.buffers_free()
+
+
+def configure_view(scene, meshes):
+    """Opening the file should never ask Workbench to upload every image to VRAM."""
     bpy.context.view_layer.update()
-
-
-def build(source, destination):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    if 'FINISHED' not in bpy.ops.import_scene.gltf(filepath=source):
-        raise RuntimeError('Blender could not import the reconstructed scene')
-    scene = bpy.context.scene
-    scene.unit_settings.system = 'METRIC'
-    scene.unit_settings.scale_length = 1.0
-    meshes = [obj for obj in scene.objects if obj.type == 'MESH']
-    if not meshes:
-        raise RuntimeError('No meshes were imported into Blender')
-    organize(scene, meshes)
-    bpy.ops.file.pack_all()
-    if any(not img.packed_file for img in bpy.data.images if img.source == 'FILE'):
-        raise RuntimeError('Blender could not pack all textures')
-
-    # Frame the scan when opening the file, including for large local offsets.
     corners = [obj.matrix_world @ Vector(v) for obj in meshes for v in obj.bound_box]
     lo = Vector(tuple(map(min, zip(*corners))))
     hi = Vector(tuple(map(max, zip(*corners))))
+    center = (lo+hi)/2
+    distance = max(1., (hi-lo).length * 1.2)
     for screen in bpy.data.screens:
         for area in screen.areas:
-            if area.type == 'VIEW_3D':
-                view = area.spaces.active
-                view.region_3d.view_location = (lo + hi) / 2
-                view.region_3d.view_distance = max(1, (hi - lo).length * 1.2)
-                view.clip_end = max(view.clip_end, view.region_3d.view_distance * 4)
-                view.shading.color_type = 'TEXTURE'
-    bpy.ops.object.select_all(action='DESELECT')
-    if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=destination):
+            for space in area.spaces:
+                if space.type != 'VIEW_3D':
+                    continue
+                space.shading.type = 'SOLID'
+                space.shading.color_type = 'VERTEX'
+                space.clip_end = max(space.clip_end, distance*4)
+                region = space.region_3d
+                if region:
+                    region.view_perspective = 'PERSP'
+                    region.view_location = center
+                    region.view_distance = distance
+    scene.display.shading.color_type = 'VERTEX'
+
+
+def report_progress(index, total):
+    if index == total or index % max(25, total//50) == 0:
+        print(f'Prepared {index:,} / {total:,} Blender textures and vertex previews', flush=True)
+
+
+def build(source, budget):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.unit_settings.system = 'METRIC'
+    scene.unit_settings.scale_length = 1.0
+    records = json.loads(source.read_text(encoding='utf-8'))
+    plan = texture_plan([tuple(row['size']) for row in records], budget)
+    groups = {}
+    for index, row in enumerate(records, 1):
+        image = bpy.data.images.load(str(source.parent / row['file']), check_existing=False)
+        objects = []
+        for asset in row['objects']:
+            name = asset['name']
+            mat = create_material(name, image)
+            objects.append(create_object(scene, groups, name, source.parent / asset['geometry'], mat))
+        prepare_image(image, [obj.data for obj in objects], plan['max_edge_px'])
+        image.filepath_raw = '//' + row['file']
+        report_progress(index, len(records))
+    return scene, plan
+
+
+def packed_size(image):
+    # Old LASer files contain GLB-embedded PNGs. Read their header without decoding.
+    header = image.packed_file.data[:24]
+    if header.startswith(b'\x89PNG\r\n\x1a\n') and len(header) == 24:
+        return struct.unpack('>II', header[16:24])
+    try:
+        return tuple(image.size)
+    finally:
+        image.buffers_free()
+
+
+def recover(source, budget):
+    # Ignore the failed workspace and any embedded scripts. No window is created.
+    bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
+    if bpy.app.version_file[:2] > bpy.app.version[:2]:
+        raise RuntimeError('Choose Blender matching or newer than the file via LASER_BLENDER.')
+    scene = bpy.context.scene
+    by_image = defaultdict(list)
+    for obj in scene.objects:
+        if obj.type != 'MESH' or not obj.active_material:
+            continue
+        tree = obj.active_material.node_tree
+        if tree:
+            for node in tree.nodes:
+                if node.type == 'TEX_IMAGE' and node.image and node.image.packed_file:
+                    by_image[node.image].append(obj.data)
+                    break
+    if not by_image:
+        raise ValueError('No packed mesh textures found. Choose a LASer scene.blend file.')
+    plan = texture_plan([packed_size(image) for image in by_image], budget)
+    for index, (image, meshes) in enumerate(by_image.items(), 1):
+        prepare_image(image, meshes, plan['max_edge_px'])
+        report_progress(index, len(by_image))
+    return scene, plan
+
+
+def main(operation, source, destination, budget):
+    source, destination = Path(source).resolve(), Path(destination).resolve()
+    if destination.exists() or destination == source:
+        raise FileExistsError(f'Refusing to overwrite {destination}')
+    scene, plan = {'build': build, 'recover': recover}[operation](source, int(budget))
+    meshes = [obj for obj in scene.objects if obj.type == 'MESH']
+    if not meshes:
+        raise RuntimeError('No meshes in the scene')
+    configure_view(scene, meshes)
+    scene['LASer texture budget MiB'] = plan['budget_mib']
+    scene['LASer estimated texture MiB'] = plan['estimated_texture_bytes']/1024**2
+    print(describe(plan), flush=True)
+    if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=str(destination), check_existing=False,
+                                                     relative_remap=False):
         raise RuntimeError('Blender could not save the scene')
+    if operation == 'build':
+        (source.parent/'blend_stats.json').write_text(json.dumps(plan), encoding='utf-8')
 
 
 if __name__ == '__main__':
-    build(*sys.argv[sys.argv.index('--') + 1:])
+    main(*sys.argv[sys.argv.index('--') + 1:])

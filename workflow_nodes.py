@@ -6,6 +6,7 @@ import tempfile
 import uuid
 import weakref
 
+from .blend_budget import DEFAULT_BUDGET_MIB
 from .bridge import ROOT, OUTPUT_MODES, clean, interpreter, run_logged, temp_root, wslpath
 
 
@@ -229,14 +230,15 @@ class LASerExport(_Stage):
     def IS_CHANGED(cls, **kwargs):
         return float('nan')
 
-    def run(self, textured_scene, output_mode, output_folder, revision=0):
+    def run(self, textured_scene, output_mode, output_folder, revision=0, blender_texture_budget_mib=DEFAULT_BUDGET_MIB):
         import folder_paths
         root = Path(clean(output_folder)).expanduser()
         if not root.is_absolute():
             root = Path(folder_paths.get_output_directory()) / root
         out = root.resolve() / f'run_{uuid.uuid4().hex[:8]}'
         return _stage('export', textured_scene, mesh_folder=textured_scene['mesh'].name,
-                      bake_folder=textured_scene['bake'].name, output=str(out), mode=output_mode)
+                      bake_folder=textured_scene['bake'].name, output=str(out), mode=output_mode,
+                      blender_texture_budget_mib=blender_texture_budget_mib)
 
 
 STAGES = (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LASerBake, LASerExport)

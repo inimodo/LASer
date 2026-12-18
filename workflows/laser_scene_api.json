@@ -26,7 +26,8 @@
       "max_gap_m": 0.7,
       "worker_python": "",
       "wsl_distro": "Ubuntu",
-      "wsl_python": ""
+      "wsl_python": "",
+      "blender_texture_budget_mib": 3072
     }
   },
   "1": {

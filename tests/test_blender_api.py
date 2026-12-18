@@ -1,0 +1,92 @@
+"""Integration with Blender's Python module in a separate environment, no graphics device required."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from blend_budget import MIB, mip_bytes
+from scene_export import SceneExporter
+
+
+@unittest.skipUnless(importlib.util.find_spec('bpy'), 'requires the separate Blender Python module')
+class TestBlenderAPI(unittest.TestCase):
+    def test_new_scene_and_legacy_recovery(self):
+        import bpy
+        import blender_export
+
+        def invoke(executable, *args):
+            blender_export.main(*args)
+
+        def assert_open(path, expected_width):
+            bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=True, use_scripts=False)
+            viewports = [space for s in bpy.data.screens for area in s.areas
+                         for space in area.spaces if space.type == 'VIEW_3D']
+            self.assertTrue(viewports)
+            self.assertTrue(all(v.shading.type == 'SOLID' and v.shading.color_type == 'VERTEX' for v in viewports))
+            self.assertTrue(all(v.region_3d.view_distance < v.clip_end for v in viewports if v.region_3d))
+            objects = bpy.context.scene.objects
+            self.assertEqual(len(objects), 3)
+            house = objects['building_00001']
+            self.assertEqual(house.users_collection[0].name, 'Buildings')
+            np.testing.assert_allclose(house.location, [101, 202, 7])
+            np.testing.assert_allclose(house.matrix_world @ house.data.vertices[0].co, [100, 200, 7])
+            self.assertEqual(len(house.data.polygons), 1)
+            self.assertTrue(house.data.uv_layers.active)
+            layer = house.data.color_attributes.active_color
+            self.assertEqual((layer.data_type, layer.domain), ('BYTE_COLOR', 'POINT'))
+            np.testing.assert_allclose(layer.data[0].color_srgb[:3], [1, 0, 0], atol=.01)
+            np.testing.assert_allclose(layer.data[2].color_srgb[:3], [0, 0, 1], atol=.01)
+            textures = [img for img in bpy.data.images if img.packed_file]
+            self.assertEqual(len(textures), 2)
+            for image in textures:
+                self.assertEqual(tuple(image.size), (expected_width, expected_width))
+            for obj in objects:
+                nodes = obj.active_material.node_tree.nodes
+                shader = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+                self.assertTrue(shader.inputs['Base Color'].links[0].from_node.image.packed_file)
+            return textures
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with tempfile.TemporaryDirectory(dir=out) as spool, \
+                    patch('scene_export.find_blender', return_value='bpy'), \
+                    patch('scene_export.run_blender', side_effect=invoke), \
+                    SceneExporter(out, Path(spool), 'scene-blend') as writer:
+                verts = np.array([[100, 200, 7], [102, 200, 7], [100, 204, 9]], np.float32)
+                uv = np.array([[.25, .25], [.75, .25], [.25, .75]])
+                image = Image.new('RGB', (512, 512), 'red')
+                image.paste('blue', (0, 0, 512, 256))
+                for i in range(3):
+                    if i == 2:
+                        image = Image.new('RGB', (512, 512), 'green')
+                    writer.add(out/f'building_{i+1:05}', verts+[i*10, 0, 0], np.array([[0, 1, 2]]), uv, image)
+                writer.finish()
+                self.assertEqual(writer.blend_stats['duplicates_shared'], 1)
+                self.assertFalse((Path(spool)/'scene.glb').exists())
+
+            # Reopen after removal of all staging files. Recreate an older startup
+            # workspace without vertex colors and preserve an untouched original.
+            assert_open(out/'scene.blend', 512)
+            legacy, safe = out/'legacy.blend', out/'safe.blend'
+            for obj in bpy.context.scene.objects:
+                obj.data.color_attributes.remove(obj.data.color_attributes.active_color)
+            for screen in bpy.data.screens:
+                for area in screen.areas:
+                    if area.type == 'VIEW_3D':
+                        area.spaces.active.shading.color_type = 'TEXTURE'
+            bpy.ops.wm.save_as_mainfile(filepath=str(legacy))
+            before = hashlib.sha256(legacy.read_bytes()).digest()
+            blender_export.main('recover', legacy, safe, 1)
+            self.assertEqual(hashlib.sha256(legacy.read_bytes()).digest(), before)
+            textures = assert_open(safe, 304)
+            self.assertLessEqual(sum(mip_bytes(*im.size) for im in textures), MIB)
+            with self.assertRaises(FileExistsError):
+                blender_export.main('recover', legacy, safe, 1)
+            bpy.ops.wm.read_factory_settings(use_empty=True)

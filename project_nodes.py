@@ -1,4 +1,5 @@
 """One project editor with separate, typed settings connections and debuggable stages."""
+from .blend_budget import DEFAULT_BUDGET_MIB
 from .bridge import OUTPUT_MODES
 from .workflow_nodes import (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LASerBake, LASerExport,
                              REVISION, _path, _stamp, _stage)
@@ -10,7 +11,7 @@ GROUPS = {
     'tiles': ('tile_size_m', 'overlap_m', 'voxel_m', 'max_points_per_tile', 'segmentation', 'preview_tiles'),
     'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods'),
     'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration'),
-    'export': ('output_mode', 'output_folder'),
+    'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
 }
 
 
@@ -63,13 +64,21 @@ class LASerInputs:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {'required': cls.FIELDS}
+        # Keep older API prompts valid by appending an optional control.
+        return {'required': cls.FIELDS, 'optional': {
+            'blender_texture_budget_mib': ('INT', {
+                'default': DEFAULT_BUDGET_MIB, 'min': 0, 'max': 32768, 'step': 256,
+                'control_after_generate': False,
+                'tooltip': 'Combined Blender texture estimate including mipmaps. 0 keeps full resolution.'
+            })
+        }}
 
     @classmethod
     def IS_CHANGED(cls, scan_path, orthophotos, registered_photo_manifest, **kwargs):
         return fingerprints(scan_path, orthophotos, registered_photo_manifest)
 
     def run(self, **values):
+        values.setdefault('blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         stamps = self.IS_CHANGED(**values)
         groups = {name: {key: values[key] for key in fields} for name, fields in GROUPS.items()}
         groups['source'].update(scan_stamp=stamps[0], image_stamp=stamps[1])

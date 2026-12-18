@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
+from blend_budget import DEFAULT_BUDGET_MIB, describe
 from campus_core import cpu_threads, spatial_sample
 from instances import drone_labels, tile_path
 from geometry_session import geometry_session
@@ -308,7 +309,9 @@ def export(args, work):
 
     save()
     try:
-        with tempfile.TemporaryDirectory(dir=out) as tmp, SceneExporter(out, Path(tmp), args.mode) as writer:
+        budget = getattr(args, 'blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
+        with (tempfile.TemporaryDirectory(dir=out) as tmp,
+              SceneExporter(out, Path(tmp), args.mode, blender_texture_budget_mib=budget) as writer):
             for i, asset in enumerate(info['assets'], 1):
                 for name, level, target in variants(asset):
                     with Image.open(Path(args.bake_folder) / (name + '.png')) as image:
@@ -319,7 +322,7 @@ def export(args, work):
         if 'unity' in info['scenes']:
             info['unity_from_local_xyz'] = ['x', 'z', 'y']
         if 'blend' in info['scenes']:
-            info['blend_from_local_xyz'] = ['x', 'y', 'z']
+            writer.record_blender(info)
             info['blend_object_pivots'] = 'Bottom center for whole buildings, trees and props. World placement preserved.'
         info['status'] = 'complete'
     except BaseException as exc:
@@ -328,8 +331,10 @@ def export(args, work):
     finally:
         save()
     scene = next(iter(info['scenes'].values()), '')
-    return f'{len(info["assets"])} objects · {args.mode}\n{out / scene}', {
-        'scene': scene, 'warnings': info['warnings']}
+    summary = f'{len(info["assets"])} objects · {args.mode}\n{out / scene}'
+    if 'blend_textures' in info:
+        summary += '\n' + describe(info['blend_textures'])
+    return summary, {'scene': scene, 'warnings': info['warnings']}
 
 
 def run_stage(stage, work, params):

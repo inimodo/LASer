@@ -33,7 +33,8 @@ class TestGraph(unittest.TestCase):
             self.assertEqual(n['type'], entry['class_type'])
             if n['type'] != 'PreviewAny':
                 cls = node.NODE_CLASS_MAPPINGS[n['type']]
-                fields = cls.INPUT_TYPES()['required']
+                spec = cls.INPUT_TYPES()
+                fields = {**spec['required'], **spec.get('optional', {})}
                 self.assertEqual(list(fields), list(entry['inputs']))
                 self.assertEqual(list(cls.RETURN_NAMES), [o['name'] for o in n['outputs']])
                 self.assertEqual(list(cls.RETURN_TYPES), [o['type'] for o in n['outputs']])
@@ -67,6 +68,16 @@ class TestGraph(unittest.TestCase):
                         node.workflow_nodes.LASerRuntime().run('NKSR (WSL2 + CUDA)', sys.executable, 'Ubuntu', '')
                     probe.assert_called_once()
                     self.assertIn('wsl -l -v', log.read_text(encoding='utf-8'))
+
+    def test_blender_budget_only_affects_export(self):
+        params = dict(API['13']['inputs'])
+        self.assertEqual(params.pop('blender_texture_budget_mib'), 3072)
+        inputs = node.project_nodes.LASerInputs()
+        old_prompt = inputs.run(**params)
+        self.assertEqual(old_prompt[-1]['blender_texture_budget_mib'], 3072)
+        changed = inputs.run(**params, blender_texture_budget_mib=1024)
+        self.assertEqual(old_prompt[:-1], changed[:-1])
+        self.assertEqual(changed[-1]['blender_texture_budget_mib'], 1024)
 
     def test_sidecar_changes_only_affect_image_settings(self):
         with tempfile.TemporaryDirectory() as td:

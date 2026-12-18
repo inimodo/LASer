@@ -109,8 +109,16 @@ import bpy
 meshes = {obj.name: obj for obj in bpy.context.scene.objects if obj.type == 'MESH'}
 if set(meshes) != {'terrain', 'house'}:
     raise RuntimeError('Unexpected scene contents')
+for screen in bpy.data.screens:
+    for area in screen.areas:
+        if area.type == 'VIEW_3D':
+            shading = area.spaces.active.shading
+            if (shading.type, shading.color_type) != ('SOLID', 'VERTEX'):
+                raise RuntimeError('Unsafe viewport startup')
 for name, x in [('house', 70), ('terrain', 0)]:
     obj = meshes[name]
+    if obj.data.color_attributes.active_color.data_type != 'BYTE_COLOR':
+        raise RuntimeError('Missing vertex preview')
     points = [obj.matrix_world @ v.co for v in obj.data.vertices]
     if min(v.x for v in points) != x or max(v.z for v in points) != 5:
         raise RuntimeError('Unexpected mesh placement')
