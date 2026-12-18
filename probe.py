@@ -28,4 +28,9 @@ if a.require_ai and 'torch' not in failed:
 if not failed and not a.geometry and not a.require_ai:
     from scene_export import find_blender
     print('Blender:', find_blender() or 'not detected (GLB available)')
+    from acceleration import TextureRasterizer
+    from campus_core import cpu_threads
+    atlas = TextureRasterizer('Auto')
+    print('Available CPU threads:', cpu_threads())
+    print('Atlas device:', atlas.name, atlas.reason)
 if failed: sys.exit('Missing or incompatible: '+', '.join(failed))

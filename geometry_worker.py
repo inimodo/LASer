@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
-from campus_core import tile_indices
+from campus_core import cpu_threads, tile_indices
 
 
 def log(msg):
@@ -17,9 +17,10 @@ def ground_mesh(pts, voxel):
     # Select the measured point nearest the median height in each XY cell.
     cell=np.floor(pts[:,:2]/voxel).astype(np.int64)
     _,inv=np.unique(cell,axis=0,return_inverse=True)
-    order=np.argsort(inv); cuts=np.r_[0,np.cumsum(np.bincount(inv))]; keep=[]
-    for i,j in zip(cuts[:-1],cuts[1:]):
-        ids=order[i:j]; keep.append(ids[np.argmin(abs(pts[ids,2]-np.median(pts[ids,2])))])
+    inv = inv.ravel()
+    order = np.lexsort((pts[:, 2], inv))
+    counts = np.bincount(inv)
+    keep = order[np.cumsum(counts) - 1 - counts//2]
     v=pts[keep]
     if len(v) < 3:
         return None
@@ -62,7 +63,7 @@ class NeuralMesher:
             if self.device=='cuda': self.torch.cuda.empty_cache()
         else:
             extent=max(np.ptp(pts,axis=0)); depth=int(np.clip(np.ceil(np.log2(max(extent/voxel,16))),5,10))
-            mesh,density=o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(cloud,depth=depth,n_threads=4)
+            mesh,density=o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(cloud,depth=depth,n_threads=cpu_threads())
             mesh.remove_vertices_by_mask(np.asarray(density)<np.quantile(density,.06))
         return mesh
 
@@ -74,9 +75,11 @@ def trim_mesh(mesh, pts, key, size, max_gap):
     from scipy.spatial import cKDTree
     v=np.asarray(mesh.vertices); f=np.asarray(mesh.triangles)
     if not len(f): return mesh
-    centers=v[f].mean(1); ix=tile_indices(centers,size)
-    valid=(ix[:,0]==key[0])&(ix[:,1]==key[1])
-    tree=cKDTree(pts); dist=tree.query(centers,workers=4)[0]
+    centers = v[f].mean(1)
+    valid = np.ones(len(f), dtype=bool)
+    if key is not None:
+        valid &= np.all(tile_indices(centers, size) == key, axis=1)
+    tree=cKDTree(pts); dist=tree.query(centers,workers=cpu_threads())[0]
     # Centroid may be farther from samples on wide flat faces; threshold tuned by user.
     valid &= dist<=max_gap
     mesh.remove_triangles_by_mask(~valid); mesh.remove_unreferenced_vertices()
@@ -99,8 +102,12 @@ class GeometryBuilder:
         self.budget, self.lods = triangle_budget, lods
         self.model = None
 
-    def __call__(self, points, key, terrain):
-        if terrain:
+    def __call__(self, points, key, terrain, *, shell=None):
+        if shell is not None:
+            import open3d as o3d
+            mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(shell[0]),
+                                             o3d.utility.Vector3iVector(shell[1]))
+        elif terrain:
             mesh = ground_mesh(points, max(.1, self.voxel))
             if mesh is None:
                 return None
@@ -108,7 +115,14 @@ class GeometryBuilder:
             if self.model is None:
                 self.model = NeuralMesher(self.method, self.device)
             mesh = self.model.mesh(points, self.voxel)
-        mesh = trim_mesh(mesh, points, key, self.tile_size, self.max_gap)
+        # Completed walls deliberately span gaps without drone observations.
+        if shell is None:
+            mesh = trim_mesh(mesh, points, key, self.tile_size, self.max_gap)
+        if key is None and shell is None and len(mesh.triangles):
+            component, counts, _ = mesh.cluster_connected_triangles()
+            tiny = np.asarray(counts) < min(100, max(counts)*.02)
+            mesh.remove_triangles_by_mask(tiny[np.asarray(component)])
+            mesh.remove_unreferenced_vertices()
         if len(mesh.triangles) > self.budget:
             mesh = mesh.simplify_quadric_decimation(self.budget)
         mesh.remove_degenerate_triangles()
@@ -131,11 +145,15 @@ def serve(spool, options):
     """Reuse the imported native libraries for every object in this run."""
     build = GeometryBuilder(**options)
     for line in sys.stdin:
-        key, terrain = json.loads(line)
-        if not terrain and options["method"] == "NKSR":
+        key, terrain, has_shell = json.loads(line)
+        if not terrain and not has_shell and options["method"] == "NKSR":
             raise RuntimeError("NKSR needs the separate WSL2 AI worker. See docs/guide.md.")
         points = np.load(spool / 'points.npy', allow_pickle=False)
-        levels = build(points, key, terrain)
+        shell = None
+        if has_shell:
+            with np.load(spool / 'shell.npz', allow_pickle=False) as arrays:
+                shell = arrays['vertices'], arrays['faces']
+        levels = build(points, key, terrain, shell=shell)
         if levels:
             np.savez(spool / 'geometry.npz', **{
                 f'{name}{lod}': array for lod, arrays in levels.items()

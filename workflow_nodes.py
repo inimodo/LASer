@@ -20,11 +20,18 @@ def _path(value):
     return str(Path(clean(value)).expanduser().resolve()) if clean(value) else ''
 
 
-def _stamp(value):
+def _stamp(value, imagery=False):
     if not clean(value):
         return ''
     path = Path(_path(value))
-    files = sorted(p for p in path.rglob('*') if p.suffix.lower() in ('.las', '.laz')) if path.is_dir() else [path]
+    suffixes = ('.ecw', '.eww', '.prj', '.wld', '.tfw', '.tiff', '.tif') if imagery else ('.las', '.laz')
+    if path.is_dir():
+        files = sorted(p for p in path.rglob('*') if p.suffix.lower() in suffixes)
+    elif imagery and path.parent.is_dir():
+        files = sorted(p for p in path.parent.iterdir()
+                       if p.stem.casefold() == path.stem.casefold() and p.suffix.lower() in suffixes)
+    else:
+        files = [path]
     return tuple((str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in files if p.is_file())
 
 
@@ -64,15 +71,17 @@ def _stage(name, previous, **params):
     return {'ui': ui, 'result': (state, summary)}
 
 
+REVISION = ('INT', {'default': 0, 'min': 0, 'max': 999999, 'control_after_generate': False,
+                    'tooltip': 'Increment to rerun this stage and downstream nodes.'})
+
+
 class _Stage:
     CATEGORY = 'LASer'
     FUNCTION = 'run'
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {'required': {**cls.FIELDS, 'revision': ('INT', {
-            'default': 0, 'min': 0, 'max': 999999, 'control_after_generate': False,
-            'tooltip': 'Increment to rerun this stage and downstream nodes.'})}}
+        return {'required': {**cls.FIELDS, 'revision': REVISION}}
 
 
 class LASerRuntime(_Stage):
@@ -89,7 +98,7 @@ class LASerRuntime(_Stage):
 
     def run(self, backend, worker_python, wsl_distro, wsl_python, revision=0):
         gpu = backend == 'NKSR (WSL2 + CUDA)'
-        state = {'native': interpreter(worker_python)}
+        state = {'native': interpreter(worker_python), 'generation': uuid.uuid4().hex}
         try:
             log = run_logged('runtime', state['native'] + [str(ROOT / 'probe.py')])
         except RuntimeError as exc:
@@ -102,7 +111,7 @@ class LASerRuntime(_Stage):
         summary = [backend, 'Worker Python: ' + versions[0]]
         if len(versions) > 1:
             summary.append('Geometry Python: ' + versions[1])
-        summary.extend(line for line in lines if line.startswith('Blender:'))
+        summary.extend(line for line in lines if line.startswith(('Blender:', 'Available CPU threads:', 'Atlas device:')))
         summary.append(f'Log: {log}')
         if gpu:
             distro = wsl_distro.strip()
@@ -196,7 +205,7 @@ class LASerBake(_Stage):
 
     @classmethod
     def IS_CHANGED(cls, orthophoto_geotiff, registered_photo_manifest, **kwargs):
-        return _stamp(orthophoto_geotiff), _stamp(registered_photo_manifest)
+        return _stamp(orthophoto_geotiff, imagery=True), _stamp(registered_photo_manifest)
 
     def run(self, meshes, texture_size, orthophoto_geotiff, lidar_crs_override, registered_photo_manifest, revision=0):
         return _stage('bake', meshes, tiles_folder=meshes['tiles'].name, mesh_folder=meshes['mesh'].name,

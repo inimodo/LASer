@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
+from campus_core import cpu_threads, spatial_sample
+from instances import drone_labels, tile_path
 from geometry_session import geometry_session
 from scene_export import SceneExporter
 from worker import (bake_texture, check_coverage, get_tile, inspect_scan, laser_classes,
@@ -33,11 +35,17 @@ def scan(args, work):
                f'Extent from local origin: {size} m\n'
                f'CRS: {crs or "missing — verify metre units"}\n'
                f'LAS RGB: {"available" if rgb else "absent"}')
-    return summary, {'scan': args.scan}
+    return summary, dict(scan=args.scan, crs=crs, bounds=[*origin[:2].tolist(), *maximum[:2].tolist()])
 
 
-def tile_path(folder, key):
-    return Path(folder) / f'tile_{key[0]}_{key[1]}.npz'
+def images(args, work):
+    from orthophoto import OrthophotoProjector
+    scan = read_info(args.scan_folder)
+    ortho = OrthophotoProjector(args.orthophoto, args.lidar_crs or scan['crs'], scan['bounds'])
+    report = ortho.report()
+    ortho.close()
+    readers = ', '.join(sorted(set(item['reader'] for item in report)))
+    return f'{len(report)} overlapping orthophoto(s) · {readers}', {'images': report}
 
 
 def tile_preview(path, xyz, labels):
@@ -60,6 +68,7 @@ def tiles(args, work):
         raise ValueError('Overlap must be less than half the tile size.')
     source = Path(read_info(args.scan_folder)['scan'])
     counts = Counter()
+    inferred = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
         spool = Path(raw)
         origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points)
@@ -68,7 +77,11 @@ def tiles(args, work):
         selected = keys[:args.preview_tiles] if args.preview_tiles else keys
         for i, key in enumerate(selected, 1):
             xyz, colors, cls, valid = get_tile(spool, key, args.tile_size, args.overlap, args.voxel, args.max_points)
-            labels = laser_classes(cls) if args.segmentation == 'LAS classification' else np.zeros_like(cls)
+            labels = laser_classes(cls) if args.segmentation != 'none' else np.zeros_like(cls)
+            if args.segmentation == 'LAS + drone inference':
+                prior = labels
+                labels = drone_labels(xyz, labels)
+                inferred += int(np.count_nonzero(labels != prior))
             if i == 1:
                 tile_preview(work / 'preview.png', xyz, labels)
             amounts = np.bincount(labels, minlength=5)
@@ -79,43 +92,111 @@ def tiles(args, work):
                 glb_axes='Y-up', glb_from_local_xyz=['x', 'z', '-y'], input_points=count,
                 tile_count=len(keys), selected_tile_count=len(selected), keys=selected,
                 has_rgb=rgb, tile_size=args.tile_size, voxel=args.voxel, max_points=args.max_points,
-                segmentation=args.segmentation, overlap=args.overlap)
+                segmentation=args.segmentation, overlap=args.overlap, inferred_samples=inferred,
+                scan_bounds=read_info(args.scan_folder).get('bounds'))
     summary = (f'{len(selected):,} / {len(keys):,} tiles selected\n'
                f'{sum(counts.values()):,} samples incl. overlap\n' +
                '\n'.join(f'{k}: {v:,}' for k, v in counts.items() if v))
+    if inferred:
+        summary += f'\n{inferred:,} inferred sample labels'
     return summary, info
+
+
+def _store_mesh(work, info, entry, levels):
+    name = entry['name']
+    entry.update(lods=[], triangles=len(levels[0][1]))
+    for level, (verts, faces, uv) in levels.items():
+        stem = name if level == 0 else f'{name}_LOD{level}'
+        if level:
+            entry['lods'].append({'level': level})
+        np.savez(work / (stem + '.npz'), verts=verts, faces=faces, uv=uv)
+    info['assets'].append(entry)
+    log(f'{name} · {entry["triangles"]:,} triangles · {entry["reconstruction"]}')
+
+
+def _objects(args, keys, build, work, tmp, info):
+    from buildings import building_shell
+    from instances import KINDS, ObjectIndex
+    log('Grouping objects across tile boundaries')
+    index = ObjectIndex(keys, args, tmp)
+    counts = Counter()
+    for label, tiles, xyz, colors, valid, ground in index.objects(info):
+        kind = KINDS[label]
+        counts[kind] += 1
+        name = f'{kind}_{counts[kind]:05d}'
+        if label == 3 and args.vegetation == 'instances':
+            info['vegetation_instances'].append(dict(name=name, center_xyz=xyz.mean(0).tolist(),
+                bbox_min=xyz.min(0).tolist(), bbox_max=xyz.max(0).tolist(), point_count=len(xyz)))
+            continue
+        entry = dict(name=name, tile=tiles[0], source_tiles=tiles, reconstruction=args.method)
+        entry['class'] = 'vegetation' if label == 3 else kind
+        shell = None
+        extra = {}
+        if label == 2 and args.building_mode == 'Roof + inferred walls':
+            completed = building_shell(xyz, ground, args.voxel)
+            if completed is None:
+                info['warnings'].append(f'{name}: no reliable roof footprint. Using {args.method} on the samples.')
+            else:
+                shell = completed[:2]
+                entry.update(completed[2], reconstruction='Roof triangulation')
+                if entry['inferred_walls']:
+                    from scipy.spatial import cKDTree
+                    roof = shell[0][:entry['roof_vertices']]
+                    nearest = cKDTree(roof[:, :2]).query(xyz[:, :2], workers=cpu_threads())[1]
+                    extra['facade'] = xyz[:, 2] < roof[nearest, 2] - .35
+                else:
+                    info['warnings'].append(f'{name}: no reliable ground near the roof. Wall base unknown.')
+        points, = spatial_sample(xyz, args.voxel, args.max_points)
+        if shell is None and len(points) < 30:
+            info['warnings'].append(f'{name}: too few samples after voxel filtering.')
+            continue
+        try:
+            levels = build(points, None, False, shell=shell)
+        except Exception as exc:
+            raise RuntimeError(f'{name}: reconstruction failed: {exc}') from exc
+        if not levels:
+            info['warnings'].append(f'{name}: no supported triangles.')
+            continue
+        _store_mesh(work, info, entry, levels)
+        np.savez(work / (name + '_support.npz'), xyz=xyz, colors=colors, valid=valid, **extra)
 
 
 def mesh(args, work):
     info = read_info(args.tiles_folder)
     keys = [tuple(k) for k in info.pop('keys')]
     args.voxel, args.tile_size, args.max_points = info['voxel'], info['tile_size'], info['max_points']
+    grouped = hasattr(args, 'object_spacing')
     info.update(method=args.method, vegetation=args.vegetation, max_gap=args.max_gap,
-                warnings=[], assets=[], vegetation_instances=[])
-    total = 0
+                warnings=[], assets=[], vegetation_instances=[], cpu_threads=cpu_threads())
+    if grouped:
+        info.update(building_mode=args.building_mode, object_spacing_m=args.object_spacing)
+        if info['selected_tile_count'] < info['tile_count']:
+            info['warnings'].append('Preview boundaries may truncate buildings and trees. Use all tiles for the final scene.')
     with tempfile.TemporaryDirectory(dir=work) as tmp, geometry_session(args, Path(tmp)) as build:
         for i, key in enumerate(keys, 1):
             with np.load(tile_path(args.tiles_folder, key), allow_pickle=False) as tile:
                 xyz, labels = tile['xyz'], tile['labels']
+            if grouped:
+                labels[labels >= 2] = 255  # separate whole objects below
             for name, kind, ix, levels in mesh_parts(args, key, xyz, labels, build, info):
-                entry = dict(name=name, tile=key, lods=[], triangles=len(levels[0][1]),
-                             reconstruction='Delaunay' if kind == 'terrain' else args.method)
+                entry = dict(name=name, tile=key, reconstruction='Delaunay' if kind == 'terrain' else args.method)
                 entry['class'] = kind
-                total += entry['triangles']
-                for level, (verts, faces, uv) in levels.items():
-                    stem = name if level == 0 else f'{name}_LOD{level}'
-                    if level:
-                        entry['lods'].append({'level': level})
-                    np.savez(work / (stem + '.npz'), verts=verts, faces=faces, uv=uv)
+                _store_mesh(work, info, entry, levels)
                 np.save(work / (name + '.npy'), ix, allow_pickle=False)
-                info['assets'].append(entry)
-                log(f'{name} · {entry["triangles"]:,} triangles')
-            progress(i, len(keys), f'Meshed tile {key}')
+            progress(i, len(keys)+int(grouped), f'Meshed tile {key}')
+        if grouped:
+            _objects(args, keys, build, work, Path(tmp), info)
+            progress(len(keys)+1, len(keys)+1, 'Reconstructed individual objects')
     check_coverage(keys, info)
-    summary = (f'{len(info["assets"]):,} objects · {total:,} triangles\n'
+    assets = info['assets']
+    counts = Counter(a['class'] for a in assets)
+    completed = sum(bool(a.get('inferred_walls')) for a in assets)
+    summary = (f'{len(assets):,} objects · {sum(a["triangles"] for a in assets):,} triangles\n'
+               f'{counts["building"]} buildings · {completed} with inferred walls\n'
+               f'{counts["vegetation"]} vegetation meshes · {counts["prop"]} props\n'
                f'{len(info["tiles_without_mesh"])} tiles without meshes\n'
                f'{len(info["vegetation_instances"])} foliage placements\n'
-               f'{sum(len(a["lods"]) for a in info["assets"])} extra LODs')
+               f'{sum(len(a["lods"]) for a in assets)} extra LODs')
     return summary, info
 
 
@@ -131,6 +212,9 @@ def geometry(folder, name):
 
 
 def bake(args, work):
+    from acceleration import TextureRasterizer
+    atlas = TextureRasterizer(getattr(args, 'acceleration', 'CPU'))
+    log('Atlas rasterization: ' + atlas.name)
     info = read_info(args.mesh_folder)
     origin = np.asarray(info['origin_lidar_xyz'])
     info['crs'] = args.lidar_crs or info['crs']
@@ -142,7 +226,7 @@ def bake(args, work):
         sources.append('registered_photos')
     if args.orthophoto:
         from orthophoto import OrthophotoProjector
-        ortho = OrthophotoProjector(args.orthophoto, info['crs'])
+        ortho = OrthophotoProjector(args.orthophoto, info['crs'], info.get('scan_bounds'))
         sources.append('orthophoto')
     if info.pop('has_rgb'):
         sources.append('LAS RGB')
@@ -154,16 +238,37 @@ def bake(args, work):
     previous = None
     try:
         for i, asset in enumerate(info['assets'], 1):
-            if previous != asset['tile']:
-                previous = asset['tile']
-                with np.load(tile_path(args.tiles_folder, previous), allow_pickle=False) as tile:
+            keys = asset.get('source_tiles', [asset['tile']])
+            if previous != keys:
+                previous = keys
+                with np.load(tile_path(args.tiles_folder, keys[0]), allow_pickle=False) as tile:
                     xyz, colors, valid = tile['xyz'], tile['colors'], tile['valid']
-            ix = np.load(Path(args.mesh_folder) / (asset['name'] + '.npy'), allow_pickle=False)
-            support = xyz[ix], colors[ix], valid[ix]
+                for key in keys[1:]:
+                    with np.load(tile_path(args.tiles_folder, key), allow_pickle=False) as tile:
+                        xyz = np.concatenate((xyz, tile['xyz']))
+                    if len(xyz) > info['max_points']:
+                        xyz, = spatial_sample(xyz, info['voxel'], info['max_points'])
+            facade = None
+            if 'source_tiles' in asset:
+                with np.load(Path(args.mesh_folder) / (asset['name'] + '_support.npz')) as points:
+                    support = points['xyz'], points['colors'], points['valid']
+                    if 'facade' in points:
+                        facade = points['facade']
+            else:
+                ix = np.load(Path(args.mesh_folder) / (asset['name'] + '.npy'), allow_pickle=False)
+                support = xyz[ix], colors[ix], valid[ix]
+            resolution = args.texture_size
+            if getattr(args, 'adaptive_textures', False) and 'source_tiles' in asset:
+                # A 10 cm/pixel source cannot add new detail to a 4K map on a small
+                # prop. Allow extra pixels for multiple surfaces, seams and padding.
+                extent = float(np.ptp(support[0], axis=0).max())
+                resolution = min(resolution, 2 ** int(np.ceil(np.log2(max(256., 64*extent)))))
             for name, level, target in variants(asset):
-                size = max(256, args.texture_size // (2 ** level))
+                size = max(256, resolution // (2 ** level))
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,
-                                            size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4))
+                                            size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4),
+                                            rasterizer=atlas, facade=facade)
+                target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
                 if i == 1 and level == 0:
                     image.thumbnail((384, 384))
@@ -172,10 +277,21 @@ def bake(args, work):
             progress(i, len(info['assets']), f'Baked {asset["name"]}')
     finally:
         if ortho is not None:
+            info['orthophotos'] = ortho.report()
+            if not ortho.used:
+                info['warnings'].append('No valid orthophoto texels. Check scan alignment and raster coverage.')
             ortho.close()
-    summary = (f'{info["texture_source"]}\n{len(info["assets"])} atlases at {args.texture_size} px\n'
+    info['atlas_device'] = atlas.name
+    if atlas.reason:
+        info['atlas_cpu_reason'] = atlas.reason
+    sizes = sorted({a['texture_size'] for a in info['assets']})
+    dimensions = ' / '.join(map(str, sizes))
+    summary = (f'{info["texture_source"]} · {atlas.name}\n{len(info["assets"])} atlases at {dimensions} px\n'
                f'Average ortho coverage: {np.mean([a["orthophoto_coverage"] for a in info["assets"]]):.1%}\n'
                f'Average photo coverage: {np.mean([a["photo_coverage"] for a in info["assets"]]):.1%}')
+    if ortho:
+        summary += f'\n{len(ortho.used)} of {len(ortho.rasters)} images sampled'
+    summary += f'\nAverage neutral area: {np.mean([a["neutral_coverage"] for a in info["assets"]]):.1%}'
     return summary, info
 
 
@@ -204,6 +320,7 @@ def export(args, work):
             info['unity_from_local_xyz'] = ['x', 'z', 'y']
         if 'blend' in info['scenes']:
             info['blend_from_local_xyz'] = ['x', 'y', 'z']
+            info['blend_object_pivots'] = 'Bottom center for whole buildings, trees and props. World placement preserved.'
         info['status'] = 'complete'
     except BaseException as exc:
         info.update(status='failed', error=str(exc))
@@ -215,11 +332,9 @@ def export(args, work):
         'scene': scene, 'warnings': info['warnings']}
 
 
-if __name__ == '__main__':
-    stage, folder = sys.argv[1:]
-    work = Path(folder)
-    args = SimpleNamespace(**json.loads((work / 'request.json').read_text(encoding='utf-8')))
-    fn = {'scan': scan, 'tiles': tiles, 'mesh': mesh, 'bake': bake, 'export': export}[stage]
+def run_stage(stage, work, params):
+    args = SimpleNamespace(**params)
+    fn = {'scan': scan, 'images': images, 'tiles': tiles, 'mesh': mesh, 'bake': bake, 'export': export}[stage]
     summary, info = fn(args, work)
     if info.get('warnings'):
         summary += f'\n{len(info["warnings"])} warning(s) · {info["warnings"][-1]}'
@@ -228,3 +343,10 @@ if __name__ == '__main__':
         (work / 'info.json').write_text(json.dumps(info), encoding='utf-8')
     result = {'summary': summary, 'scene': info.get('scene')}
     (work / 'result.json').write_text(json.dumps(result), encoding='utf-8')
+    return summary
+
+
+if __name__ == '__main__':
+    stage, folder = sys.argv[1:]
+    work = Path(folder)
+    run_stage(stage, work, json.loads((work / 'request.json').read_text(encoding='utf-8')))

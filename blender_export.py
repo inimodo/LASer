@@ -2,7 +2,36 @@
 import sys
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
+
+
+def organize(scene, meshes):
+    """Give independently reconstructed objects useful pivots without moving the scene."""
+    groups = {}
+    for obj in meshes:
+        kind = obj.name.split('_')[0]
+        group = {'building': 'Buildings', 'tree': 'Trees', 'prop': 'Props'}.get(kind)
+        if group:
+            corners = [Vector(v) for v in obj.bound_box]
+            lo = Vector(tuple(map(min, zip(*corners))))
+            hi = Vector(tuple(map(max, zip(*corners))))
+            pivot = (lo + hi) / 2
+            pivot.z = lo.z
+            if obj.data.users > 1:
+                obj.data = obj.data.copy()
+            obj.data.transform(Matrix.Translation(-pivot))
+            obj.matrix_world = obj.matrix_world @ Matrix.Translation(pivot)
+        else:
+            group = 'Terrain' if 'terrain' in obj.name else 'Other'
+        if group not in groups:
+            collection = bpy.data.collections.new(group)
+            scene.collection.children.link(collection)
+            groups[group] = collection
+        original = list(obj.users_collection)
+        groups[group].objects.link(obj)
+        for collection in original:
+            collection.objects.unlink(obj)
+    bpy.context.view_layer.update()
 
 
 def build(source, destination):
@@ -15,6 +44,7 @@ def build(source, destination):
     meshes = [obj for obj in scene.objects if obj.type == 'MESH']
     if not meshes:
         raise RuntimeError('No meshes were imported into Blender')
+    organize(scene, meshes)
     bpy.ops.file.pack_all()
     if any(not img.packed_file for img in bpy.data.images if img.source == 'FILE'):
         raise RuntimeError('Blender could not pack all textures')

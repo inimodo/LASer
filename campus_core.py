@@ -1,7 +1,13 @@
 """Dependency-light geometry / export utilities. All positions are in metres, Z-up."""
 from pathlib import Path
 import json
+import os
 import numpy as np
+
+
+def cpu_threads():
+    """Use all available logical cores on a 9950X3D, respecting process affinity."""
+    return min(32, getattr(os, 'process_cpu_count', os.cpu_count)() or 1)
 
 
 def tile_indices(xyz, size):
@@ -33,6 +39,7 @@ def laser_classes(cls):
     out[np.isin(cls, [2, 11])] = 1  # terrain / road
     out[cls == 6] = 2  # building
     out[np.isin(cls, [3, 4, 5])] = 3  # vegetation
+    out[np.isin(cls, [15, 16, 17])] = 4  # towers, connectors, bridge decks
     out[np.isin(cls, [7, 18])] = 255  # noise
     return out
 

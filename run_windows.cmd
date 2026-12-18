@@ -9,16 +9,20 @@ if not exist "%PY%" (
 if "%~1"=="" (
     echo Drag a LAS or LAZ file onto this launcher, or run:
     echo run_windows.cmd "C:\Scans\site.las" scene-glb
+    echo run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\orthophotos"
     echo Modes: scene-glb, scene-blend, scene-unity, scene-obj, tiles-glb, tiles-obj, tiles, all
     goto failed
 )
 set "SCAN=%~f1"
 set "MODE=%~2"
+set "ORTHO=%~3"
+if defined ORTHO set "ORTHO=%~f3"
+set "CRS=%~4"
 if not defined MODE set "MODE=scene-glb"
 pushd "%~dp0"
 if errorlevel 1 goto failed
-echo Running native CPU reconstruction with Poisson.
-"%PY%" -E -s -X utf8 worker.py --method Poisson --device cpu --scan "%SCAN%" --output-mode "%MODE%"
+echo Running native drone reconstruction with automatic atlas acceleration.
+"%PY%" -E -s -X utf8 project_cli.py "%SCAN%" "%MODE%" "%ORTHO%" "%CRS%"
 set "RESULT=%ERRORLEVEL%"
 popd
 if not defined LASER_NO_PAUSE pause

@@ -19,7 +19,15 @@ class TestGraph(unittest.TestCase):
         nodes = {str(n['id']): n for n in graph['nodes'] if n['type'] != 'Note'}
         self.assertEqual(set(nodes), set(API))
         links = {link[0]: link[1:] for link in graph['links']}
-        self.assertEqual(len(links), 11)
+        self.assertEqual(len(links), 17)
+        self.assertEqual(API['13']['class_type'], 'LASerInputs')
+        values = API['13']['inputs']
+        self.assertEqual(values['output_mode'], 'scene-blend')
+        self.assertEqual(values['building_mode'], 'Roof + inferred walls')
+        self.assertEqual(values['acceleration'], 'Auto (CUDA / CPU)')
+        for i in range(1, 7):
+            self.assertEqual(API[str(i)]['inputs']['settings'], ['13', i-1])
+            self.assertEqual(nodes[str(i)]['widgets_values'], [0])
         for key, n in nodes.items():
             entry = API[key]
             self.assertEqual(n['type'], entry['class_type'])
@@ -60,6 +68,19 @@ class TestGraph(unittest.TestCase):
                     probe.assert_called_once()
                     self.assertIn('wsl -l -v', log.read_text(encoding='utf-8'))
 
+    def test_sidecar_changes_only_affect_image_settings(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'tile.ecw').touch()
+            world = root / 'tile.eww'
+            world.write_text('old')
+            config = dict(API['13']['inputs'], orthophotos=td)
+            inputs = node.project_nodes.LASerInputs()
+            first = inputs.run(**config)
+            world.write_text('moved')
+            second = inputs.run(**config)
+            self.assertEqual([a != b for a, b in zip(first, second)], [False, True, False, False, True, False])
+
     def test_scan_fingerprint(self):
         cls = node.NODE_CLASS_MAPPINGS['LASerScan']
         with tempfile.TemporaryDirectory() as td:
@@ -83,14 +104,19 @@ class TestGraph(unittest.TestCase):
             scan.x, scan.y, scan.z = x.ravel(), y.ravel(), np.zeros(x.size)
             scan.classification = np.full(x.size, 2, np.uint8)
             scan.write(source)
+            inputs = node.project_nodes.LASerInputs()
+            settings = dict(API['13']['inputs'], worker_python=sys.executable, scan_path=f'"{source}"',
+                            acceleration='CPU', texture_size='256', generate_lods=True)
+            instances = {k: node.NODE_CLASS_MAPPINGS[v['class_type']]() for k, v in API.items()
+                         if v['class_type'] != 'PreviewAny'}
             results = {}
 
             def run(i, **overrides):
+                results['13'] = inputs.run(**(settings | overrides))
                 entry = API[str(i)]
                 args = {k: results[v[0]][v[1]] if isinstance(v, list) else v
                         for k, v in entry['inputs'].items()}
-                args.update(overrides)
-                result = node.NODE_CLASS_MAPPINGS[entry['class_type']]().run(**args)
+                result = instances[str(i)].run(**args)
                 results[str(i)] = result['result']
                 log = Path(result['result'][-1].split('Log: ')[-1])
                 self.assertTrue(log.is_file())
@@ -98,8 +124,10 @@ class TestGraph(unittest.TestCase):
 
             with (patch.dict(sys.modules, folder_paths=paths),
                   patch.object(node.bridge, 'wsl_output', side_effect=AssertionError('unexpected WSL'))):
-                run(1, worker_python=sys.executable)
-                run(2, scan_path=f'"{source}"')
+                run(1)
+                with self.assertRaisesRegex(RuntimeError, '(?s)images failed.*CRS.*Log:'):
+                    run(2, orthophotos='missing.tif')
+                run(2)
                 with self.assertRaisesRegex(RuntimeError, '(?s)tiles failed.*Overlap.*Log:'):
                     run(3, overlap_m=5, tile_size_m=5)
                 tiles = run(3)
@@ -107,7 +135,7 @@ class TestGraph(unittest.TestCase):
                 self.assertIn('images', tiles['ui'])
                 run(4, generate_lods=True)
                 with self.assertRaisesRegex(RuntimeError, '(?s)bake failed.*CRS.*Log:'):
-                    run(5, orthophoto_geotiff='missing.tif')
+                    run(5, orthophotos='missing.tif')
                 baked = run(5, texture_size='256')
                 self.assertIn('images', baked['ui'])
                 manifest, folder, scene, report = run(6, output_mode='scene-glb')['result']
@@ -117,10 +145,13 @@ class TestGraph(unittest.TestCase):
                 self.assertEqual(data['tiles_without_mesh'], [])
                 self.assertEqual(len(data['assets'][0]['lods']), 2)
                 self.assertEqual(len(trimesh.load_scene(scene).geometry), 1)
+                for i in range(1, 6):
+                    run(i, output_mode='scene-unity')
                 _, folder2, scene2, _ = run(6, output_mode='scene-unity')['result']
                 self.assertNotEqual(folder, folder2)
                 self.assertTrue(Path(scene2).is_file() and Path(scene).is_file())
                 self.assertEqual(len(list((root / 'temp' / 'laser').glob('mesh-*.log'))), 1)
+            instances.clear()
             results.clear()
             del tiles, baked
             self.assertFalse(any(p.is_dir() for p in (root / 'temp' / 'laser').iterdir()))

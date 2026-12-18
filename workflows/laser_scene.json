@@ -1,18 +1,18 @@
 {
   "last_node_id": 16,
-  "last_link_id": 11,
+  "last_link_id": 17,
   "nodes": [
     {
-      "id": 1,
-      "type": "LASerRuntime",
-      "title": "01   Check workers",
+      "id": 13,
+      "type": "LASerInputs",
+      "title": "00   Project inputs",
       "pos": [
         40,
-        70
+        65
       ],
       "size": [
-        340,
-        235
+        460,
+        825
       ],
       "flags": {},
       "order": 0,
@@ -21,10 +21,115 @@
       "outputs": [
         {
           "name": "runtime",
-          "type": "LASER_RUNTIME",
+          "type": "LASER_RUNTIME_OPTIONS",
           "slot_index": 0,
           "links": [
             1
+          ]
+        },
+        {
+          "name": "source",
+          "type": "LASER_SOURCE_OPTIONS",
+          "slot_index": 1,
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "tiles",
+          "type": "LASER_TILES_OPTIONS",
+          "slot_index": 2,
+          "links": [
+            7
+          ]
+        },
+        {
+          "name": "mesh",
+          "type": "LASER_MESH_OPTIONS",
+          "slot_index": 3,
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "textures",
+          "type": "LASER_TEXTURES_OPTIONS",
+          "slot_index": 4,
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "export",
+          "type": "LASER_EXPORT_OPTIONS",
+          "slot_index": 5,
+          "links": [
+            16
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerInputs"
+      },
+      "widgets_values": [
+        "C:/campus/scan.las",
+        "",
+        "",
+        "",
+        "campus_rebuild",
+        "scene-blend",
+        0,
+        "Poisson (native CPU)",
+        "Auto (CUDA / CPU)",
+        "LAS + drone inference",
+        "Roof + inferred walls",
+        0.6,
+        "mesh",
+        "2048",
+        true,
+        40000,
+        false,
+        30,
+        2,
+        0.12,
+        400000,
+        0.7,
+        "",
+        "Ubuntu",
+        ""
+      ],
+      "color": "#12464b",
+      "bgcolor": "#1d343d"
+    },
+    {
+      "id": 1,
+      "type": "LASerCheck",
+      "title": "01   Check workers",
+      "pos": [
+        635,
+        65
+      ],
+      "size": [
+        295,
+        115
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "settings",
+          "type": "LASER_RUNTIME_OPTIONS",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "runtime",
+          "type": "LASER_RUNTIME",
+          "slot_index": 0,
+          "links": [
+            3
           ]
         },
         {
@@ -32,43 +137,81 @@
           "type": "STRING",
           "slot_index": 1,
           "links": [
-            6
+            2
           ]
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerRuntime"
+        "Node name for S&R": "LASerCheck"
       },
       "widgets_values": [
-        "Poisson (native CPU)",
-        "",
-        "Ubuntu",
-        "",
         0
       ],
       "color": "#233c47",
       "bgcolor": "#344d5b"
     },
     {
-      "id": 2,
-      "type": "LASerScan",
-      "title": "02   Inspect scan",
+      "id": 7,
+      "type": "PreviewAny",
+      "title": "Workers & GPU",
       "pos": [
-        460,
-        70
+        1000,
+        65
       ],
       "size": [
-        340,
-        154
+        435,
+        158
       ],
       "flags": {},
-      "order": 1,
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#233c47",
+      "bgcolor": "#242b33"
+    },
+    {
+      "id": 2,
+      "type": "LASerInspect",
+      "title": "02   Inspect scan and imagery",
+      "pos": [
+        795,
+        275
+      ],
+      "size": [
+        295,
+        115
+      ],
+      "flags": {},
+      "order": 2,
       "mode": 0,
       "inputs": [
         {
           "name": "runtime",
           "type": "LASER_RUNTIME",
-          "link": 1
+          "link": 3
+        },
+        {
+          "name": "settings",
+          "type": "LASER_SOURCE_OPTIONS",
+          "link": 4
         }
       ],
       "outputs": [
@@ -77,7 +220,7 @@
           "type": "LASER_SCAN",
           "slot_index": 0,
           "links": [
-            2
+            6
           ]
         },
         {
@@ -85,40 +228,81 @@
           "type": "STRING",
           "slot_index": 1,
           "links": [
-            7
+            5
           ]
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerScan"
+        "Node name for S&R": "LASerInspect"
       },
       "widgets_values": [
-        "C:/campus/scan.las",
         0
       ],
       "color": "#233c47",
       "bgcolor": "#344d5b"
     },
     {
-      "id": 3,
-      "type": "LASerTiles",
-      "title": "03   Tile and classify",
+      "id": 8,
+      "type": "PreviewAny",
+      "title": "Scan & orthophotos",
       "pos": [
-        880,
-        70
+        1160,
+        275
       ],
       "size": [
-        340,
-        510
+        435,
+        173
       ],
       "flags": {},
-      "order": 2,
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#233c47",
+      "bgcolor": "#242b33"
+    },
+    {
+      "id": 3,
+      "type": "LASerClassify",
+      "title": "03   Tile and classify",
+      "pos": [
+        955,
+        510
+      ],
+      "size": [
+        295,
+        288
+      ],
+      "flags": {},
+      "order": 3,
       "mode": 0,
       "inputs": [
         {
           "name": "scan",
           "type": "LASER_SCAN",
-          "link": 2
+          "link": 6
+        },
+        {
+          "name": "settings",
+          "type": "LASER_TILES_OPTIONS",
+          "link": 7
         }
       ],
       "outputs": [
@@ -127,7 +311,7 @@
           "type": "LASER_TILES",
           "slot_index": 0,
           "links": [
-            3
+            9
           ]
         },
         {
@@ -140,93 +324,167 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerTiles"
+        "Node name for S&R": "LASerClassify"
       },
       "widgets_values": [
-        30,
-        2,
-        0.12,
-        400000,
-        "LAS classification",
-        0,
         0
       ],
       "color": "#19443e",
       "bgcolor": "#29594e"
     },
     {
-      "id": 4,
-      "type": "LASerMesh",
-      "title": "04   Reconstruct meshes",
+      "id": 9,
+      "type": "PreviewAny",
+      "title": "Class counts",
       "pos": [
-        1300,
-        70
+        1320,
+        510
       ],
       "size": [
-        340,
-        238
+        435,
+        158
       ],
       "flags": {},
-      "order": 3,
+      "order": 9,
       "mode": 0,
       "inputs": [
         {
-          "name": "tiles",
-          "type": "LASER_TILES",
-          "link": 3
+          "name": "source",
+          "type": "*",
+          "link": 8
         }
       ],
       "outputs": [
         {
-          "name": "meshes",
-          "type": "LASER_MESHES",
-          "slot_index": 0,
-          "links": [
-            4
-          ]
-        },
-        {
-          "name": "report",
+          "name": "STRING",
           "type": "STRING",
-          "slot_index": 1,
-          "links": [
-            9
-          ]
+          "links": null,
+          "slot_index": 0
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerMesh"
+        "Node name for S&R": "PreviewAny"
       },
-      "widgets_values": [
-        40000,
-        0.7,
-        "mesh",
-        false,
-        0
-      ],
+      "widgets_values": [],
       "color": "#19443e",
-      "bgcolor": "#29594e"
+      "bgcolor": "#242b33"
     },
     {
-      "id": 5,
-      "type": "LASerBake",
-      "title": "05   Bake textures",
+      "id": 4,
+      "type": "LASerReconstruct",
+      "title": "04   Reconstruct objects",
       "pos": [
-        1720,
-        70
+        1280,
+        720
       ],
       "size": [
-        340,
-        510
+        295,
+        115
       ],
       "flags": {},
       "order": 4,
       "mode": 0,
       "inputs": [
         {
+          "name": "tiles",
+          "type": "LASER_TILES",
+          "link": 9
+        },
+        {
+          "name": "settings",
+          "type": "LASER_MESH_OPTIONS",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
           "name": "meshes",
           "type": "LASER_MESHES",
-          "link": 4
+          "slot_index": 0,
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerReconstruct"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#19443e",
+      "bgcolor": "#29594e"
+    },
+    {
+      "id": 10,
+      "type": "PreviewAny",
+      "title": "Objects & inferred walls",
+      "pos": [
+        1645,
+        720
+      ],
+      "size": [
+        435,
+        158
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#19443e",
+      "bgcolor": "#242b33"
+    },
+    {
+      "id": 5,
+      "type": "LASerTexture",
+      "title": "05   Bake textures",
+      "pos": [
+        1440,
+        940
+      ],
+      "size": [
+        295,
+        288
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "meshes",
+          "type": "LASER_MESHES",
+          "link": 12
+        },
+        {
+          "name": "settings",
+          "type": "LASER_TEXTURES_OPTIONS",
+          "link": 13
         }
       ],
       "outputs": [
@@ -235,7 +493,7 @@
           "type": "LASER_TEXTURES",
           "slot_index": 0,
           "links": [
-            5
+            15
           ]
         },
         {
@@ -243,43 +501,81 @@
           "type": "STRING",
           "slot_index": 1,
           "links": [
-            10
+            14
           ]
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerBake"
+        "Node name for S&R": "LASerTexture"
       },
       "widgets_values": [
-        "1024",
-        "",
-        "",
-        "",
         0
       ],
       "color": "#463654",
       "bgcolor": "#5b466c"
     },
     {
-      "id": 6,
-      "type": "LASerExport",
-      "title": "06   Export scene",
+      "id": 11,
+      "type": "PreviewAny",
+      "title": "Texture coverage",
       "pos": [
-        2140,
-        70
+        1805,
+        940
       ],
       "size": [
-        340,
-        221
+        435,
+        158
       ],
       "flags": {},
-      "order": 5,
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": null,
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#463654",
+      "bgcolor": "#242b33"
+    },
+    {
+      "id": 6,
+      "type": "LASerSave",
+      "title": "06   Export scene",
+      "pos": [
+        1765,
+        1150
+      ],
+      "size": [
+        295,
+        142
+      ],
+      "flags": {},
+      "order": 6,
       "mode": 0,
       "inputs": [
         {
           "name": "textured_scene",
           "type": "LASER_TEXTURES",
-          "link": 5
+          "link": 15
+        },
+        {
+          "name": "settings",
+          "type": "LASER_EXPORT_OPTIONS",
+          "link": 16
         }
       ],
       "outputs": [
@@ -306,226 +602,39 @@
           "type": "STRING",
           "slot_index": 3,
           "links": [
-            11
+            17
           ]
         }
       ],
       "properties": {
-        "Node name for S&R": "LASerExport"
+        "Node name for S&R": "LASerSave"
       },
       "widgets_values": [
-        "scene-blend",
-        "campus_rebuild",
         0
       ],
       "color": "#594225",
       "bgcolor": "#6b5231"
     },
     {
-      "id": 7,
-      "type": "PreviewAny",
-      "title": "Worker & Blender",
-      "pos": [
-        40,
-        655
-      ],
-      "size": [
-        340,
-        238
-      ],
-      "flags": {},
-      "order": 6,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "source",
-          "type": "*",
-          "link": 6
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "links": null,
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "PreviewAny"
-      },
-      "widgets_values": [],
-      "color": "#233c47",
-      "bgcolor": "#242b33"
-    },
-    {
-      "id": 8,
-      "type": "PreviewAny",
-      "title": "Scan metadata",
-      "pos": [
-        460,
-        655
-      ],
-      "size": [
-        340,
-        238
-      ],
-      "flags": {},
-      "order": 7,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "source",
-          "type": "*",
-          "link": 7
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "links": null,
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "PreviewAny"
-      },
-      "widgets_values": [],
-      "color": "#233c47",
-      "bgcolor": "#242b33"
-    },
-    {
-      "id": 9,
-      "type": "PreviewAny",
-      "title": "Class counts",
-      "pos": [
-        880,
-        655
-      ],
-      "size": [
-        340,
-        238
-      ],
-      "flags": {},
-      "order": 8,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "source",
-          "type": "*",
-          "link": 8
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "links": null,
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "PreviewAny"
-      },
-      "widgets_values": [],
-      "color": "#19443e",
-      "bgcolor": "#242b33"
-    },
-    {
-      "id": 10,
-      "type": "PreviewAny",
-      "title": "Mesh statistics",
-      "pos": [
-        1300,
-        655
-      ],
-      "size": [
-        340,
-        238
-      ],
-      "flags": {},
-      "order": 9,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "source",
-          "type": "*",
-          "link": 9
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "links": null,
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "PreviewAny"
-      },
-      "widgets_values": [],
-      "color": "#19443e",
-      "bgcolor": "#242b33"
-    },
-    {
-      "id": 11,
-      "type": "PreviewAny",
-      "title": "Texture coverage",
-      "pos": [
-        1720,
-        655
-      ],
-      "size": [
-        340,
-        238
-      ],
-      "flags": {},
-      "order": 10,
-      "mode": 0,
-      "inputs": [
-        {
-          "name": "source",
-          "type": "*",
-          "link": 10
-        }
-      ],
-      "outputs": [
-        {
-          "name": "STRING",
-          "type": "STRING",
-          "links": null,
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "PreviewAny"
-      },
-      "widgets_values": [],
-      "color": "#463654",
-      "bgcolor": "#242b33"
-    },
-    {
       "id": 12,
       "type": "PreviewAny",
       "title": "Files & warnings",
       "pos": [
-        2140,
-        655
+        2130,
+        1150
       ],
       "size": [
-        340,
-        238
+        435,
+        158
       ],
       "flags": {},
-      "order": 11,
+      "order": 12,
       "mode": 0,
       "inputs": [
         {
           "name": "source",
           "type": "*",
-          "link": 11
+          "link": 17
         }
       ],
       "outputs": [
@@ -544,64 +653,16 @@
       "bgcolor": "#242b33"
     },
     {
-      "id": 13,
-      "type": "Note",
-      "title": "Windows 11  •  Start here",
-      "pos": [
-        40,
-        375
-      ],
-      "size": [
-        340,
-        205
-      ],
-      "flags": {},
-      "order": 12,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "properties": {},
-      "widgets_values": [
-        "Run setup_windows.cmd once. Keep Poisson and leave worker_python blank.\n\nNKSR requires a separate WSL2 worker and CUDA. Only NKSR uses the two wsl fields."
-      ],
-      "color": "#2a3849",
-      "bgcolor": "#1c2531"
-    },
-    {
       "id": 14,
       "type": "Note",
-      "title": "Test one stage",
+      "title": "First run",
       "pos": [
+        40,
+        965
+      ],
+      "size": [
         460,
-        375
-      ],
-      "size": [
-        340,
-        205
-      ],
-      "flags": {},
-      "order": 13,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [],
-      "properties": {},
-      "widgets_values": [
-        "Paste a LAS or LAZ path above. Set preview_tiles on 03 to 1 for a test, or 0 for all tiles.\n\nSelect a report below and use Run Branch to stop there. Increase revision on a stage to force a rerun."
-      ],
-      "color": "#2a3849",
-      "bgcolor": "#1c2531"
-    },
-    {
-      "id": 15,
-      "type": "Note",
-      "title": "Read the tile preview",
-      "pos": [
-        1300,
-        375
-      ],
-      "size": [
-        340,
-        205
+        194
       ],
       "flags": {},
       "order": 14,
@@ -610,22 +671,22 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Teal     Ground\nOrange   Buildings\nGreen    Vegetation\nPurple   Props\nGray     Other or unclassified\n\nCounts include tile overlaps."
+        "Set scan_path and orthophotos in 00. Select the folder containing the ECW, EWW and PRJ sets. Keep the LAS CRS override empty unless you know the correct source CRS.\n\nUse preview_tiles = 1 for a test. Set 0 for the final scene so objects can span tile boundaries."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"
     },
     {
-      "id": 16,
+      "id": 15,
       "type": "Note",
-      "title": "Switch formats",
+      "title": "Debug a stage",
       "pos": [
-        2140,
-        375
+        1530,
+        65
       ],
       "size": [
-        340,
-        205
+        450,
+        150
       ],
       "flags": {},
       "order": 15,
@@ -634,7 +695,31 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Use scene-blend with Blender 4.x, scene-unity for Unity, or scene-glb for a portable file.\n\nChange just output_mode and run again to reuse the cached textures and meshes."
+        "Right-click a report and choose Run Branch to stop there. Check the log path at the bottom of the report.\n\nIncrease revision to force a new run from that stage. Changing only output_mode reuses the baked scene."
+      ],
+      "color": "#2a3849",
+      "bgcolor": "#1c2531"
+    },
+    {
+      "id": 16,
+      "type": "Note",
+      "title": "Reading the preview",
+      "pos": [
+        1795,
+        345
+      ],
+      "size": [
+        420,
+        175
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Teal · ground    Orange · buildings\nGreen · vegetation    Purple · props\nGray · unclassified\n\nWalls below roof edges are inferred. Without visible facade RGB or registered photos they remain neutral."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"
@@ -643,6 +728,22 @@
   "links": [
     [
       1,
+      13,
+      0,
+      1,
+      0,
+      "LASER_RUNTIME_OPTIONS"
+    ],
+    [
+      2,
+      1,
+      1,
+      7,
+      0,
+      "STRING"
+    ],
+    [
+      3,
       1,
       0,
       2,
@@ -650,7 +751,23 @@
       "LASER_RUNTIME"
     ],
     [
+      4,
+      13,
+      1,
       2,
+      1,
+      "LASER_SOURCE_OPTIONS"
+    ],
+    [
+      5,
+      2,
+      1,
+      8,
+      0,
+      "STRING"
+    ],
+    [
+      6,
       2,
       0,
       3,
@@ -658,7 +775,23 @@
       "LASER_SCAN"
     ],
     [
+      7,
+      13,
+      2,
       3,
+      1,
+      "LASER_TILES_OPTIONS"
+    ],
+    [
+      8,
+      3,
+      1,
+      9,
+      0,
+      "STRING"
+    ],
+    [
+      9,
       3,
       0,
       4,
@@ -666,7 +799,23 @@
       "LASER_TILES"
     ],
     [
+      10,
+      13,
+      3,
       4,
+      1,
+      "LASER_MESH_OPTIONS"
+    ],
+    [
+      11,
+      4,
+      1,
+      10,
+      0,
+      "STRING"
+    ],
+    [
+      12,
       4,
       0,
       5,
@@ -674,7 +823,23 @@
       "LASER_MESHES"
     ],
     [
+      13,
+      13,
+      4,
       5,
+      1,
+      "LASER_TEXTURES_OPTIONS"
+    ],
+    [
+      14,
+      5,
+      1,
+      11,
+      0,
+      "STRING"
+    ],
+    [
+      15,
       5,
       0,
       6,
@@ -682,47 +847,15 @@
       "LASER_TEXTURES"
     ],
     [
+      16,
+      13,
+      5,
       6,
       1,
-      1,
-      7,
-      0,
-      "STRING"
+      "LASER_EXPORT_OPTIONS"
     ],
     [
-      7,
-      2,
-      1,
-      8,
-      0,
-      "STRING"
-    ],
-    [
-      8,
-      3,
-      1,
-      9,
-      0,
-      "STRING"
-    ],
-    [
-      9,
-      4,
-      1,
-      10,
-      0,
-      "STRING"
-    ],
-    [
-      10,
-      5,
-      1,
-      11,
-      0,
-      "STRING"
-    ],
-    [
-      11,
+      17,
       6,
       3,
       12,

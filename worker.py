@@ -4,7 +4,7 @@ Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR r
 from pathlib import Path
 import argparse, json, os, platform, tempfile, gc, uuid
 import numpy as np
-from campus_core import tile_indices, spatial_sample, laser_classes, raster_surface
+from campus_core import cpu_threads, tile_indices, spatial_sample, laser_classes, raster_surface
 from scene_export import MODES, SceneExporter
 from geometry_session import geometry_session
 
@@ -108,26 +108,50 @@ def clusters(points, cell_size=1.0, minimum=100):
     if small: yield np.concatenate(small)
 
 
-def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7):
+def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None):
     from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     verts, tri, uv = geometry
-    positions,valid,normals=raster_surface(verts,tri,uv,texture_size,return_normals=True)
-    if not valid.any(): raise RuntimeError('Texture atlas rasterization yielded no valid texels')
-    flat=positions[valid]; colors=np.full((len(flat),3),.55,np.float32); photo_coverage=0.0; ortho_coverage=0.0
+    if rasterizer is None:
+        positions, valid, normals = raster_surface(verts, tri, uv, texture_size, return_normals=True)
+    else:
+        positions, valid, normals = rasterizer(verts, tri, uv, texture_size)
+    if not valid.any():
+        raise RuntimeError('Texture atlas rasterization yielded no valid texels')
+    flat, normals = positions[valid], normals[valid]
+    del positions
+    colors = np.full((len(flat), 3), .55, np.float32)
+    colored = np.zeros(len(flat), bool)
+    photo_coverage = ortho_coverage = 0.
     if support_valid.any():
-        tree=cKDTree(support[support_valid.astype(bool)]); d,idx=tree.query(flat,workers=4)
-        colors[:]=support_rgb[support_valid.astype(bool)][idx]
+        available = support_valid.astype(bool)
+        walls = np.zeros(len(flat), bool) if facade is None else abs(normals[:, 2]) < .2
+        # A roof-only flight has no evidence for wall color. Limit facade transfer
+        # to nearby measured vertical returns rather than smearing roof RGB down.
+        for samples, targets, distance in ((available, ~walls, np.inf),
+                                           (available & facade if facade is not None else None, walls, .75)):
+            if not targets.any() or not samples.any():
+                continue
+            tree = cKDTree(support[samples])
+            d, idx = tree.query(flat[targets], workers=cpu_threads(), distance_upper_bound=distance)
+            hit = np.isfinite(d)
+            selected = np.flatnonzero(targets)[hit]
+            colors[selected] = support_rgb[samples][idx[hit]]
+            colored[selected] = True
     if ortho is not None:
-        colors,covered=ortho.colors(flat,normals[valid],photo_support,origin,colors,ortho_tolerance); ortho_coverage=float(covered.mean())
+        colors, covered = ortho.colors(flat, normals, photo_support, origin, colors, ortho_tolerance)
+        colored |= covered
+        ortho_coverage = float(covered.mean())
     if projector is not None:
-        colors,covered=projector.colors(flat,photo_support,origin,colors); photo_coverage=float(covered.mean())
+        colors, covered = projector.colors(flat, photo_support, origin, colors)
+        colored |= covered
+        photo_coverage = float(covered.mean())
     img=np.zeros((texture_size,texture_size,3),np.uint8); img[valid]=(np.clip(colors,0,1)*255+.5).astype(np.uint8)
     # Pad the gutters using nearest valid texel to avoid black seams at mip levels.
     _,indices=distance_transform_edt(~valid,return_indices=True)
     img=img[tuple(indices)]
-    return Image.fromarray(img), {'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size}
+    return Image.fromarray(img), {'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size, 'neutral_coverage': float(1-colored.mean())}
 
 
 def atlas_export(exporter, base, geometry, *args, lod=False):
@@ -168,7 +192,8 @@ def mesh_parts(args, key, q, labels, build, manifest):
 
 
 def check_coverage(keys, manifest):
-    meshed = {tuple(asset['tile']) for asset in manifest['assets']}
+    meshed = {tuple(key) for asset in manifest['assets']
+              for key in asset.get('source_tiles', [asset['tile']])}
     missing = [key for key in keys if key not in meshed]
     manifest['tiles_without_mesh'] = missing
     if missing:
@@ -244,6 +269,10 @@ def main(args):
                     manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
                     del levels; gc.collect()
             check_coverage(keys, manifest)
+            if ortho:
+                manifest['orthophotos'] = ortho.report()
+                if not ortho.used:
+                    manifest['warnings'].append('No valid orthophoto texels. Check scan alignment and raster coverage.')
             manifest['scenes'] = exporter.finish()
             if 'unity' in manifest['scenes']:
                 manifest['unity_from_local_xyz'] = ['x', 'z', 'y']

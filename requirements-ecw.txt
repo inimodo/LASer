@@ -1,0 +1,3 @@
+# Optional Windows GDAL command-line tools. No bindings imported into the worker.
+gdal @ https://github.com/cgohlke/geospatial-wheels/releases/download/v2025.10.25/gdal-3.11.4-cp313-cp313-win_amd64.whl --hash=sha256:5021cac48f572226303067386a42924ba9b40b7dd909876139966bdb49651061
+gdal-ecw==3.11.3 --hash=sha256:5f324b5d636044a302ce72a70116aac41e166c796875bb70801cfd24f97718a1

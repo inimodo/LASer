@@ -1,0 +1,55 @@
+from pathlib import Path
+import json
+import sys
+import tempfile
+import unittest
+
+import laspy
+import numpy as np
+from pyproj import CRS
+import rasterio
+from rasterio.transform import from_origin
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from project_cli import build
+from test_buildings import samples
+
+
+class TestProject(unittest.TestCase):
+    def test_house_crosses_scan_and_image_boundaries(self):
+        import trimesh
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            roof, ground = samples()
+            points = np.vstack([roof, ground]) + [400000, 5200000, 100]
+            header = laspy.LasHeader(point_format=3, version='1.2')
+            header.add_crs(CRS.from_epsg(32633))
+            header.offsets = [400000, 5200000, 100]
+            header.scales = [.001]*3
+            cloud = laspy.LasData(header)
+            cloud.x, cloud.y, cloud.z = points.T
+            cloud.classification = np.r_[np.full(len(roof), 6), np.full(len(ground), 2)].astype(np.uint8)
+            cloud.green = np.full(len(points), 65535, np.uint16)
+            scan = root / 'Häuser.las'
+            cloud.write(scan)
+            for i, color in enumerate(([255, 0, 0], [0, 0, 255])):
+                with rasterio.open(root/f'tile_{i}.tif', 'w', driver='GTiff', width=100, height=150,
+                                   count=3, dtype='uint8', crs='EPSG:32633',
+                                   transform=from_origin(400000+10*i, 5200015, .1, .1)) as ds:
+                    ds.write(np.broadcast_to(np.array(color, np.uint8)[:, None, None], (3, 150, 100)))
+            out = build(scan, 'scene-glb', root, output=root/'scene', tile_size=10, texture_size=256)
+            data = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+            self.assertTrue(all(tile['used'] for tile in data['orthophotos']))
+            house, = [a for a in data['assets'] if a['class'] == 'building']
+            self.assertTrue(house['inferred_walls'])
+            self.assertGreaterEqual(len(house['source_tiles']), 2)
+            self.assertGreater(house['neutral_coverage'], .2)
+            self.assertGreater(house['orthophoto_coverage'], .1)
+            scene = trimesh.load_scene(out/'scene.glb', process=False)
+            mesh = scene.geometry[house['name']]
+            texture = np.asarray(mesh.visual.material.baseColorTexture)[:, :, :3]
+            for sample in ([255, 0, 0], [0, 0, 255], [140, 140, 140]):
+                self.assertTrue(np.all(texture == sample, axis=2).any(), sample)
+            self.assertFalse(np.all(texture == [0, 255, 0], axis=2).any())
+            self.assertAlmostEqual(mesh.bounds[0, 0], 4)
+            self.assertAlmostEqual(mesh.bounds[1, 0], 12)

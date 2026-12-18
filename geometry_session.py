@@ -30,10 +30,12 @@ def geometry_session(args, spool):
     cmd = [str(python), '-E', '-s', '-X', 'utf8', str(script), str(spool), json.dumps(options)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding='utf-8', errors='replace') as proc:
-        def build(points, key, terrain):
+        def build(points, key, terrain, *, shell=None):
             # One request at a time. Never pickle objects across Python versions.
             np.save(spool / 'points.npy', points, allow_pickle=False)
-            print(json.dumps([key, terrain]), file=proc.stdin, flush=True)
+            if shell is not None:
+                np.savez(spool / 'shell.npz', vertices=shell[0], faces=shell[1])
+            print(json.dumps([key, terrain, shell is not None]), file=proc.stdin, flush=True)
             for line in proc.stdout:
                 if line.startswith('LASER_RESULT '):
                     levels = json.loads(line.split(' ', 1)[1])
