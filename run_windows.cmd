@@ -9,7 +9,7 @@ if not exist "%PY%" (
 set "CITY="
 if /I "%~1"=="--city" (
     set "CITY=--city"
-    shift
+    shift /1
 )
 if "%~1"=="" (
     echo Drag a LAS, LAZ or ROS1 .bag file onto this launcher, or run:

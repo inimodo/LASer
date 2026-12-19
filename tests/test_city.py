@@ -98,6 +98,38 @@ class TestCityQuality(unittest.TestCase):
         with self.assertRaisesRegex(Incomplete, 'scan support'):
             scan_support(v+1, v, 'vehicle', .075, .65)
 
+    def test_only_approved_files_cross_the_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp)/'models', Path(tmp)/'approved'
+            source.mkdir()
+            out.mkdir()
+            info = dict(candidates=[], rejected=[], warnings=[], confidence_threshold=.7,
+                        map_bounds_xy=[[-2, -2], [2, 2]], voxel=.075)
+
+            def save(name, kind, v, f, score=.95):
+                info['candidates'].append({'name': name, 'class': kind, 'tile': [0, 0],
+                                           'source_tiles': [[0, 0]], 'confidence': score,
+                                           'surface_units': 30, 'reconstruction': 'test'})
+                np.savez(source/(name+'.npz'), verts=v, faces=f, uv=v[:, :2]/4+.5)
+                np.savez(source/(name+'_support.npz'), xyz=v)
+
+            floor = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0], [0, 0, 0]], np.float32)
+            save('site', 'ground', floor, [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+            cube = trimesh.creation.box()
+            v, f = np.asarray(cube.vertices, np.float32), np.asarray(cube.faces)
+            save('unknown', 'prop', v, f)
+            save('ambiguous', 'building', v, f, score=.68)
+            save('hovering', 'building', v+[0, 0, 1], f)
+            save('open', 'building', v, f[:-1])
+            save('accepted', 'building', v, f)
+            (source/'info.json').write_text(json.dumps(info), encoding='utf-8')
+            run_stage('verify', out, dict(models_folder=str(source), min_scan_support=.65))
+            data = read_info(out)
+            self.assertEqual([a['name'] for a in data['assets']], ['site', 'accepted'])
+            self.assertEqual({a['name'] for a in data['rejected']}, {'unknown', 'ambiguous', 'hovering', 'open'})
+            self.assertEqual({p.stem for p in out.glob('*.npz')},
+                             {'site', 'site_support', 'accepted', 'accepted_support'})
+
     def test_ground_contact_requires_real_intersection(self):
         with tempfile.TemporaryDirectory() as tmp:
             vertices = np.array([[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], np.float32)

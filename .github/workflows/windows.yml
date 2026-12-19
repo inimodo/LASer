@@ -40,7 +40,9 @@ jobs:
         run: |
           set "PY=%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe"
           "%PY%" make_city_demo.py "%RUNNER_TEMP%\city scan.las" || exit /b 1
-          call run_windows.cmd --city "%RUNNER_TEMP%\city scan.las" scene-glb || exit /b 1
+          pushd "%RUNNER_TEMP%" || exit /b 1
+          call "%GITHUB_WORKSPACE%\run_windows.cmd" --city "city scan.las" scene-glb || exit /b 1
+          popd
           "%PY%" -c "from pathlib import Path; import json; path, = Path('output').glob('run_*/classes.png'); data = json.loads(path.with_name('manifest.json').read_text(encoding='utf-8')); assert data['workflow'] == 'City AI' and all(a['checked'] for a in data['assets']) and sum(a['closed_solid'] for a in data['assets']) == 9 and path.with_name('scene.glb').is_file()"
 
       - name: Convert a moving ROS1 drive without orthophotos
