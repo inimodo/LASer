@@ -38,6 +38,12 @@ The two classifiers train locally on seeded synthetic examples of outdoor geomet
 - **Building detail** · Start at `voxel_m=0.075` and 180,000 triangles per model. For dense side scans try 0.05 and 300,000 on one building first. The budget caps geometry, including the floor. Check `facade_samples`, `facade_coverage`, `surface_spacing_m` and `triangles` in the manifest. A LAS contains points with no original polygon count. More triangles cannot recover surfaces the scanner missed. This workflow adds no illustrative windows.
 - **Model choice** · The RBF networks learn coarse shape and finer residuals from metric measurements. Image diffusion can invent features. CityGaussian typically uses multiple calibrated views and produces a splat representation. Neither is used in this scan-to-mesh workflow.
 
+### Check whether a facade was measured
+
+Select a house in Blender and expand **Object Properties → Custom Properties**. **LASer wall scan support (%)** estimates the fraction of wall area with nearby measured returns. **LASer scan support (%)** measures the fraction of the object's returns near fitted vertices. A roof-only flight can score highly on the second measure while providing no evidence of windows. The manifest stores the two fractions as `facade_coverage` and `scan_support` on a 0–1 scale.
+
+For example, the synthetic street's house had 98% wall support. The average across 43 accepted buildings on an aerial [AHN3 crop](https://github.com/tudelft3d/3dfier/tree/master/example_data/ahn3) was about 0.5%. Check this value before increasing the triangle budget. When side returns are scarce, oblique or street-level LiDAR registered in the same metric frame can add geometry. [Registered photos](#optional-registered-ground-level-photo-texture) can add facade color.
+
 ### Try a synthetic street
 
 Run in PowerShell from the repository folder. The sample includes a facade labeled as vegetation, two rows of recessed windows, street furniture, two trees and a detached airborne cluster. Expect nine closed objects, one road and two terrain pieces. Add `--unlabeled` to the generator with a different filename to test a scan without class hints.
