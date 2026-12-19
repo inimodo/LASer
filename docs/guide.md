@@ -48,7 +48,7 @@ Update the entire LASer folder, run `setup_windows.cmd` and restart ComfyUI. Loa
 | 01 · Check workers | Worker and helper Python versions, Blender location, available CPU threads and atlas device. |
 | 02 · Inspect scan and imagery | Point count, extent, scan CRS and color. The decoder and image overlap check runs before meshing. |
 | 03 · Tile and classify | Inspect the top-down preview. Teal marks ground, orange buildings, green vegetation, purple props and gray unclassified points. Counts include overlap. |
-| 04 · Reconstruct objects | Check fitted versus inferred walls, scan support, actual NKSR use, empty tiles, vegetation placements and LODs. |
+| 04 · Reconstruct objects | Check roof wing joins and gap area, wall scan support, NKSR use, empty tiles, vegetation placements and LODs. |
 | 05 · Bake textures | Check the first UV texture, device, images sampled and average coverage. Neutral areas lack color evidence. |
 | 06 · Export scene | Open the reported file. Inspect `manifest.json` for object names, source tiles, transforms, inferred geometry and coverage. |
 
@@ -112,7 +112,7 @@ The default **3072 MiB** budget covers estimated RGBA8 texture storage including
 .\recover_blend.cmd "C:\Scans\scene.blend" 1024
 ```
 
-For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. LASer downsizes the largest maps only when needed. Use `0` to keep full resolution even for large scenes. Switching to textured shading can then exhaust VRAM again. Changing this setting reuses cached bakes and affects only the Blender output. Stage 06 reports the estimated change. See `blend_textures` in `manifest.json` and compare each asset's `texture_size` with `blender_texture_size`.
+For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. When a mixed scene exceeds the budget, LASer allows building maps twice the edge length of terrain, trees and props. Maps shared with buildings also get priority. Recovery of older files uses one common limit. Setting the budget to `0` keeps the full baked size. Switching to textured shading can then exhaust VRAM again. Changing this setting reuses cached bakes and affects only the Blender output. Stage 06 reports the estimated change. See `blend_textures` in `manifest.json` and compare each asset's `texture_size` with `blender_texture_size`.
 
 ## Drone reconstruction and tuning
 
@@ -124,12 +124,12 @@ For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. L
 
 ### Building walls
 
-If you select a row of balconies in Blender and the object is named `tree_…`, rerun the original LAS/LAZ through the updated workflow. The Blender recovery tool only changes display and memory settings. It cannot retrieve points from the original scan.
+If a wing is missing, a facade has vertical ribs or a row of balconies selects as `tree_…` in Blender, rerun the original LAS/LAZ through the updated workflow. The Blender recovery tool only changes display and memory settings. It cannot retrieve points from the original scan.
 
-1. Update the whole LASer folder, restart ComfyUI and load a fresh [laser_scene.json](../workflows/laser_scene.json). Existing graphs retain the old wall mode. Set **00 → building_mode** to **Scan-guided walls**.
+1. Update the whole LASer folder, restart ComfyUI and load a fresh [laser_scene.json](../workflows/laser_scene.json). Saved graphs keep their previous settings. Set **00 → building_mode** to **Scan-guided walls**.
 2. Start with **LAS + drone inference**. It looks for thin rows of returns repeated at several heights close to a broad roof and links them to the building across tiles. Existing LAS class labels are protected.
 3. If strips still appear as trees, choose **LAS + facade repair** in `segmentation`. This also checks supplied vegetation labels. Review trees next to walls since branches can resemble ledges. **03** reports changed labels once per owning tile. The input file stays intact.
-4. Use a crop containing the whole building and nearby ground, with `preview_tiles=0`. Run through **04 · Reconstruct objects** to check wall support before baking or exporting. If the cloud has dense returns, try `voxel_m=0.08` and a higher triangle budget on that crop.
+4. Use a crop containing the whole building and nearby ground, with `preview_tiles=0`. Run through **04 · Reconstruct objects** to check wall support before baking or exporting. If the scan has dense side returns and details disappear during simplification, try `voxel_m=0.08` and `triangle_budget=80000` on that crop.
 
 | Building mode | How the wall is built |
 |---|---|
@@ -137,19 +137,29 @@ If you select a row of balconies in Blender and the object is named `tree_…`, 
 | `Roof + inferred walls` | Keeps the older vertical extrusion under the roof perimeter. Useful for comparing the footprint. |
 | `Measured surfaces` | Sends the building samples directly to Poisson or NKSR. Useful for dense side scans, deep balconies and overhangs. Sparse walls can have holes. |
 
+**Detailed facades and complex roofs** · The guided mode keeps substantial roof sections and fits each boundary separately. It checks for paired breaks between roof wings across tiles and fills short gaps when the adjoining heights agree. Nearby ground inside a gap counts against filling it. Stage 04 reports wing joins and the projected area of inferred roof patches. Compare the outline with your orthophoto, especially around narrow passages. For a building with measured sides, LASer samples the eaves more closely near those returns and stabilizes repeated vertical edges between horizontal ledges.
+
 Both roof modes use top returns, reject long bridges and can straighten nearly rectangular outlines. The base follows nearby terrain with an 8 cm skirt. If the footprint fails, LASer reports the switch to the selected surface mesher. Without reliable ground, the guided mode also uses that mesher when there are enough side returns. A roof-only scan can produce just a roof.
 
-**Reading the result** · Select a building in Blender and open **Object Properties → Custom Properties**. `LASer reconstruction` gives the method. For roof-based meshes, `LASer wall scan support (%)` estimates the share of the wall area covered by consistent side returns before mesh simplification. A low value means most of the facade is inferred. It measures geometry support independently of color. The same information is in `manifest.json` as `reconstruction`, `facade_coverage` (0–1) and `facade_samples`. A fitted facade can still have `inferred_walls=true` because its base and gaps are estimated.
+**Reading the result** · Select a building in Blender and open **Object Properties → Custom Properties**. `LASer reconstruction` gives the method. For roof-based meshes, `LASer wall scan support (%)` estimates the share of the wall area covered by consistent side returns before mesh simplification. A low value means most of the facade is inferred. It measures geometry support independently of color. The same information is in `manifest.json` as `reconstruction`, `facade_coverage` (0–1) and `facade_samples`. For the roof, check `roof_sections` and `roof_gap_fill_m2` per object. The scene total for joined wing groups is `joined_wings`. A fitted facade can still have `inferred_walls=true` because its base and gaps are estimated.
 
 **AI and photographs** · The default classifier, wall fitting and Poisson meshing use geometry. NVIDIA Warp accelerates texture baking. For neural building reconstruction, install the [optional NKSR worker](#optional-nvidia-nksr-worker-in-wsl2), select `NKSR (WSL2 + CUDA)` and choose `Measured surfaces`. Stage 04 reports how many meshes and buildings actually used NKSR. The advanced graph also offers RandLA-Net segmentation.
 
 The guided wall represents one visible depth at each location. It cannot resolve the space behind railings or invent windows that were never scanned. Overhead ECWs can color roofs. For wall color, use scan RGB or [registered photographs](#optional-registered-ground-level-photo-texture). [CityGaussianV2](https://github.com/Linketic/CityGaussian) supports mesh extraction from trained multi-view scenes. It would need overlapping views of the facade and camera poses, for example from [COLMAP](https://github.com/Linketic/CityGaussian/blob/main/doc/data_preparation.md). LASer does not run CityGaussian.
 
+### Building textures
+
+The main graph and Windows launcher default to a **4096 px** maximum per building. For a detailed crop, choose **8192** in **00 → texture_size**. With `adaptive_textures` enabled, a 24 m building gets a 4096 px map at the default setting and an 8192 px map at the higher setting. Smaller buildings can use less. Terrain, trees and props stay at or below 2048 px. Disabling adaptation applies the chosen resolution to every full-detail asset and can substantially increase time and memory use.
+
+Stage 05 processes texture rows in bands and pads seams across the full image. Doubling the edge from 4096 to 8192 creates four times as many pixels. It helps when many surfaces share one image or registered photos have fine detail. A 10 cm orthophoto still covers 10 cm per source pixel. For facade color use scan RGB or calibrated photographs. The worker interpolates between photo pixels and checks visibility against nearby LiDAR samples.
+
+Blender initially shows vertex colors. Select the building, press **Numpad /** and switch **Solid → Color → Texture** to inspect the packed map. Switch back to **Attribute** before returning to the whole scene. Check the [Blender budget](#blender-memory-and-recovery) if `blender_texture_size` is lower than `texture_size`.
+
 ### Ryzen and RTX settings
 
 Leave `backend` on `Poisson (native CPU)` for the native Windows route. The separate `acceleration` selector controls UV rasterization. `Auto (CUDA / CPU)` uses NVIDIA Warp on CUDA device 0 with a CPU fallback. `CUDA required` stops on a missing or failed CUDA device. Check the stage 05 report or each asset's `atlas_device` to confirm actual use. Keep the NVIDIA driver current. GPU baking is independent of the optional NKSR neural mesher. CPU Poisson and spatial queries use up to 32 available logical threads.
 
-For a 16 GB RTX 5080 with 32 GB RAM, start with 30 m tiles, 2 m overlap, 0.12 m voxels, a 400,000-point cap, 40,000 triangles per object and 2048 px textures. `adaptive_textures` reduces texture size on small objects. Try 0.08 m voxels and a higher triangle budget on a dense crop before increasing the whole scan. A larger atlas cannot add detail beyond a 10 cm/pixel source. Choose separate tile outputs when Blender or combined GLB staging exceeds available memory. Hardware-specific throughput and real survey accuracy still need local measurement.
+For a 16 GB RTX 5080 with 32 GB RAM, start with 30 m tiles, 2 m overlap, 0.12 m voxels, a 400,000-point cap, 40,000 triangles per object and adaptive 4096 px building textures. Try 0.08 m voxels and a higher triangle budget on a dense crop before increasing the whole scan. Choose separate tile outputs when Blender or combined GLB staging exceeds available memory. Hardware-specific throughput and real survey accuracy still need local measurement.
 
 ## Advanced ComfyUI workflow
 

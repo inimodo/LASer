@@ -1,6 +1,6 @@
 <img src="docs/laser.png" alt="LASer" width="216">
 
-**Windows 11 x64 · LAS/LAZ and optional orthophotos → textured 3D scenes.** LASer groups buildings, trees and props locally. Scan-guided walls follow LiDAR side returns and fill gaps from the roof to the ground.
+**Windows 11 x64 · LAS/LAZ and optional orthophotos → textured 3D scenes.** LASer groups buildings, trees and props locally. Scan-guided walls follow measured ledges and recesses. Unseen surfaces are inferred and can stay gray.
 
 ### Install or update
 
@@ -10,11 +10,11 @@
 
 ### Run in ComfyUI
 
-Load a fresh **[laser_scene.json](workflows/laser_scene.json)**. Saved graphs keep their old controls.
+Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for adaptive 4K building textures. Saved graphs keep their settings.
 
 1. In **00 · Project inputs**, paste `scan_path`. Set `orthophotos` to the folder containing matching `.ecw`, `.eww` and `.prj` files or GeoTIFFs. Leave blank for scan color.
 2. Keep Poisson, automatic CUDA acceleration and a blank `worker_python`. Right-click **Scan & orthophotos** and choose **Run Branch** to check coverage.
-3. Choose `output_mode` and run. Use `preview_tiles=1` for a test and `0` for the whole scene. Check the final report for the file path.
+3. Choose `output_mode` and run. Use `preview_tiles=0` to keep whole buildings across tiles. Stage **06** shows the file path.
 
 | Output mode | What to open |
 |---|---|
@@ -31,6 +31,6 @@ Load a fresh **[laser_scene.json](workflows/laser_scene.json)**. Saved graphs ke
 
 `.\run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`
 
-Start with a **30 m crop** in projected metres. If wall strips appear as trees, try [LAS + facade repair](docs/guide.md#building-walls) and check **04**. Unseen walls are inferred and can stay gray. Each GLB must fit below 4 GiB.
+Test one **whole building and nearby ground** in projected metres. For wall strips tagged as trees try [LAS + facade repair](docs/guide.md#building-walls). Check **04** for scan support. [8K and texture preview](docs/guide.md#building-textures) · GLB limit 4 GiB.
 
 [Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)
