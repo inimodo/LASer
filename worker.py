@@ -150,7 +150,7 @@ ATLAS_BAND_PIXELS = 2 * 1024**2
 
 
 def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
-                 photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None):
+                 photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None, windows=None):
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     from acceleration import ColorLookup, TextureRasterizer
@@ -172,7 +172,10 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     # Camera selection must stay fixed across bands of the same object.
     if projector is not None:
         center = geometry[0].mean(axis=0, dtype=np.float64) + origin
-    photo_hits = ortho_hits = neutral = 0
+    if windows:
+        from window_detail import WindowColor
+        panes = WindowColor(windows)
+    photo_hits = ortho_hits = neutral = window_hits = 0
     stride = max(1, ATLAS_BAND_PIXELS // texture_size)
     for start in range(0, texture_size, stride):
         band = slice(start, min(start+stride, texture_size))
@@ -202,6 +205,8 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
             colors, covered = projector.colors(flat, photo_support, origin, colors, center=center)
             colored |= covered
             photo_hits += np.count_nonzero(covered)
+        if windows:
+            window_hits += panes.shade(flat, colors, colored)
         neutral += len(flat)-np.count_nonzero(colored)
         img[band][mask] = (np.clip(colors, 0, 1)*255+.5).astype(np.uint8)
 
@@ -215,6 +220,7 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     return Image.fromarray(img), dict(triangles=len(geometry[1]), vertices=len(geometry[0]),
                                       photo_coverage=photo_hits/total, orthophoto_coverage=ortho_hits/total,
                                       texture_size=texture_size, neutral_coverage=neutral/total,
+                                      inferred_window_coverage=window_hits/total,
                                       cuda_color_texels=sum(tree.cuda_hits for _, tree, _, _ in sources))
 
 

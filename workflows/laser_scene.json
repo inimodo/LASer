@@ -12,7 +12,7 @@
       ],
       "size": [
         460,
-        1008
+        1096
       ],
       "flags": {},
       "order": 0,
@@ -102,6 +102,9 @@
         "Auto (TF / odometry)",
         "",
         0,
+        true,
+        "",
+        false,
         true
       ],
       "color": "#12464b",
@@ -677,7 +680,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Set scan_path to LAS, LAZ or one ROS1 .bag. Orthophotos are optional. A local drive has no map CRS by default.\\n\\nFor a short bag test use bag_frame_limit = 30. Check the topic and coordinate frames in 02. Set both limits to 0 for the final scene."
+        "Set scan_path to LAS, LAZ or one ROS1 .bag. Orthophotos are optional. A local drive has no map CRS by default.\\n\\nFor Ouster packets select the sensor JSON in bag_metadata. Try bag_frame_limit = 30. Check the topic and coordinate frames in 02. Set both limits to 0 for the final scene."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"

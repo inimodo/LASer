@@ -16,11 +16,24 @@
 Rerun **setup_windows.cmd** after updating, restart ComfyUI and load the [main graph](../workflows/laser_scene.json). The private worker reads indexed **ROS1 bag v2.0** files directly on Windows, including BZ2 and LZ4 compression. No ROS installation or imagery is required.
 
 1. In **00**, select a single `.bag` in `scan_path`. Leave `orthophotos`, `registered_photo_manifest`, `lidar_crs_override` and `bag_target_frame` blank. Start with `bag_frame_limit=30`, `preview_tiles=0` and 1024 px textures. The frame limit bounds the drive before tiling. Use `0` to read all messages on the selected topic.
-2. Run the **Scan, frames & optional imagery** report branch. **02** selects a unique `sensor_msgs/PointCloud2` topic automatically. If there are several, set `bag_topic` to a listed name such as `/velodyne_points`. The reader needs Cartesian x, y, z in metres. Decode raw packets using the sensor driver before recording PointCloud2. ROS2 SQLite and MCAP recordings need conversion.
+2. Run the **Scan, frames & optional imagery** report branch. **02** selects a unique `sensor_msgs/PointCloud2` topic with metric XYZ, or an Ouster packet stream when there are no clouds. If there are several, set `bag_topic` to a listed name. To prefer Ouster over an existing cloud, enter the LiDAR packet topic explicitly. Other raw formats need conversion to PointCloud2. ROS2 SQLite and MCAP recordings need conversion.
 3. Check the source and output frames, motion and point count. For reconstruction use Z up, include the road, and inspect a short section for doubled curbs or smeared windows. Check **03** for building labels. A bag automatically enables street detection under the default segmentation. Choose `Street LiDAR` explicitly for a mobile LAS/LAZ.
 4. Keep `Scan-guided walls` and `refine_facades` on. Run through **04** to check street meshes and neural refinement. Compare with the switch off to reuse the registered scan and tile checkpoints. For denser scans try `voxel_m=0.08`, an 80,000 triangle budget and 4096 px textures before processing the full route.
 
-### Vehicle motion
+### Raw Ouster bags
+
+Run **setup_windows.cmd** to install the separate Python 3.13 Ouster SDK helper. In **00**, select the recorded sensor JSON in `bag_metadata`. Leave `bag_topic` blank for a single LiDAR stream. LASer distinguishes IMU packets from LiDAR even when both use `ouster_ros/PacketMsg`. If metadata is blank, the reader checks an embedded metadata string, then a matching bag stem with `.json` or `_metadata.json`, then `lidar.json` and `metadata.json` beside the bag. Always use the calibration from the recording. Some legacy packets lack sensor IDs and can have the correct length with the wrong calibration.
+
+Keep **Auto (TF / odometry)** selected. For raw packets this runs local Ouster SLAM, applies estimated motion per column and uses first-return reflectivity as grayscale. No TF, GPS, standalone IMU topic or orthophoto is needed. The legacy profile relies on estimated motion during each sweep. The output is local and can drift. The ICP option estimates one pose per sweep. Leave the target frame empty and avoid Already registered for raw packets.
+
+The frame limit counts usable revolutions. Sweeps with under a quarter of the columns or fewer than 100 returns are skipped. Check **02** for model, dimensions, calibration source and alignment. The manifest includes an estimated available revolution count based on packet count. For SLAM, `bag_poses.jsonl` records the first and last valid column transforms as references. The exported scene already includes the per-column corrections.
+
+```powershell
+$python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
+& $python .\project_cli.py "C:\Scans\drive.bag" scene-blend --bag-metadata "C:\Scans\lidar.json" --bag-frame-limit 30
+```
+
+### PointCloud2 motion
 
 | Setting | When to use it |
 |---|---|
@@ -32,7 +45,7 @@ Auto uses the header time or the recording time when the stamp is zero. It compo
 
 **Color and scale** · Packed RGB/RGBA or separate color channels supply scan colors. Intensity or reflectivity alone produces grayscale scaled to the selection's maximum. Geometry alone uses neutral gray. A ROS map frame does not establish a geographic CRS. Only use orthophotos if the coordinates already match a known projected system and you supply that CRS.
 
-**Output and disk** · Stage 02 caches aligned points on disk (about 37 bytes per point before tiling). The final `manifest.json` records the topic, frame chain, color source and local origin. `bag_poses.jsonl` contains a timestamp and 4×4 source-to-target transform for each usable cloud. Subtract `origin_lidar_xyz` after applying this transform to get metric scene coordinates. The full cache can be much larger than the compressed bag.
+**Output and disk** · Stage 02 caches aligned points on disk (about 37 bytes per point before tiling). The final `manifest.json` records the topic, frame chain, color source and local origin. For PointCloud2, `bag_poses.jsonl` contains a timestamp and 4×4 source-to-target transform for each usable cloud. Subtract `origin_lidar_xyz` after applying this transform to get metric scene coordinates. The full cache can be much larger than the compressed bag.
 
 **Try a synthetic drive in PowerShell** from the LASer directory. The generator writes a new file and refuses to replace an existing one.
 
@@ -159,6 +172,12 @@ For new exports, set `blender_texture_budget_mib` in **00 · Project inputs**. W
 
 ### Building walls
 
+**Object cleanup** · `clean_objects` defaults to on. During reconstruction stage 04 splits disconnected samples in 3D within each classified object, tests small elevated props and vegetation against nearby measured ground, and filters small disconnected surface fragments. On guided roofs it fits overlapping local planes while rejecting steep jumps. Inspect `removed_objects` and `removed_samples`. Elevated signs and compact hanging objects can look like noise. Turn cleanup off and compare the same tiles when these matter.
+
+**Window details** · Guided reconstruction uses nearby groups of consistent side returns to resolve shallow measured recesses. Orthophotos mainly cover roofs. For an illustrative city model enable `infer_windows` on the project node or add `--infer-windows` to `project_cli.py`. The option is off by default. It adds recessed panes and projecting sills to sufficiently long, unobserved wall sections of roof-based buildings. The procedural layout uses estimated floor spacing. It does not reconstruct the actual historic facade. Pane colors fill only uncolored areas. Inspect the packed textures, the Blender property **LASer illustrative windows**, and `inferred_windows`, `window_layout` and `inferred_window_coverage` in the manifest. Each layout row contains local pane center XYZ, outward normal XY, half width and half height in metres.
+
+[Microsoft TRELLIS.2](https://github.com/microsoft/TRELLIS.2) generates objects from images. Its official installation targets Linux and at least 24 GB of GPU memory. LASer retains measured placement and geometry and does not run TRELLIS.2 or generate a new building from the roof photo.
+
 If a wing is missing, a facade has vertical ribs or a row of balconies selects as `tree_…` in Blender, rerun the original LAS/LAZ through the updated workflow. The Blender recovery tool only changes display and memory settings. It cannot retrieve points from the original scan.
 
 1. Update the whole LASer folder, restart ComfyUI and load a fresh [laser_scene.json](../workflows/laser_scene.json). Saved graphs keep their previous settings. Set **00 → building_mode** to **Scan-guided walls**.
@@ -180,7 +199,7 @@ Both roof modes use top returns, reject long bridges and can straighten nearly r
 
 **Street elevations** · Where a car sees a tall, thin facade without a roof, LASer can reconstruct a single front surface. It samples a vertical depth map, keeps measured relief and regularizes repeated edges on dense sections. It can extend the lower rim up to 50 cm to reach nearby measured ground. Check `aligned_edge_samples` and `inferred_base_triangles` in the manifest. Street coverage estimates the meshed fraction of the projected bounding rectangle. Unseen roofs and backs remain open. Corners or broad structures can fall back to the roof or surface mesher.
 
-**AI and photographs** · The default classifier and Poisson mesher use geometry. `refine_facades` enables a small local CPU neural network on sufficiently dense guided walls. It trains once per mesh process on simulated noisy planes and depth steps. It uses eight measured neighbors and limits each neural depth correction to 5 cm. The geometric steps to align edges and connect ground are separate. Check `facade_refinement`, `neural_wall_samples` and the Blender custom properties for actual use. Sparse walls can have no eligible neighborhoods. No diffusion model, external weights or generated windows are involved.
+**AI and photographs** · The default classifier and Poisson mesher use geometry. `refine_facades` enables a small local CPU neural network on sufficiently dense guided walls. It trains once per mesh process on simulated noisy planes and depth steps. It uses eight measured neighbors and limits each neural depth correction to 5 cm. The geometric steps to align edges and connect ground are separate. Check `facade_refinement`, `neural_wall_samples` and the Blender custom properties for actual use. Sparse walls can have no eligible neighborhoods. This depth filter uses no diffusion or external weights. The optional illustrative window layout is separate.
 
 For neural surface reconstruction on the GPU, install the [optional NKSR worker](#optional-nvidia-nksr-worker-in-wsl2), select `NKSR (WSL2 + CUDA)` and choose `Measured surfaces`. This bypasses guided wall fitting. Stage 04 reports how many meshes and buildings actually used NKSR. The advanced graph also offers RandLA-Net segmentation.
 
@@ -313,6 +332,7 @@ For unattended launches set `$env:LASER_NO_PAUSE = '1'`. Use the legacy single-p
 
 ## Upstream references / model licenses
 
+- [Ouster SDK](https://github.com/ouster-lidar/ouster-sdk) handles raw packet calibration, frame assembly and local motion estimation.
 - [Rosbags](https://gitlab.com/ternaris/rosbags) reads and writes ROS1 bags under Apache-2.0.
 - [NVIDIA Warp](https://github.com/NVIDIA/warp) supplies native GPU rasterization and scan color lookup. See the [ECW reader section](#ecw-and-geotiff-folders) for separate decoder terms.
 

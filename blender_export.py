@@ -158,6 +158,8 @@ def build(source, budget):
             if 'facade_coverage' in asset:
                 obj['LASer wall scan support (%)'] = round(100*asset['facade_coverage'], 2)
                 obj['LASer facade samples'] = asset['facade_samples']
+            if 'inferred_windows' in asset:
+                obj['LASer illustrative windows'] = asset['inferred_windows']
             if 'facade_refinement' in asset:
                 obj['LASer refinement'] = asset['facade_refinement']
                 obj['LASer refined samples'] = asset['neural_wall_samples']

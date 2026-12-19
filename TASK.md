@@ -6,7 +6,7 @@ Build an easy-to-install, local AI-assisted LiDAR reconstruction pipeline that t
 
 ## Target use case
 
-- LAS/LAZ input and ROS1 PointCloud2 car recordings, including vehicle motion and sensor mounting poses. Target datasets of approximately 1–10 GB.
+- LAS/LAZ input and ROS1 PointCloud2 and raw Ouster car recordings, including vehicle motion and sensor mounting poses. Target datasets of approximately 1–10 GB.
 - Optional georeferenced orthophotos, registered ground photographs or scan color. Support geometry alone.
 - Windows 11 with ComfyUI, NVIDIA RTX 5080 (16 GB VRAM), and 32 GB RAM. WSL2 may host the isolated AI worker.
 - Outputs usable in Unreal Engine, Unity and Blender.

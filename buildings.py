@@ -216,11 +216,15 @@ def facade_mask(points, roof):
     return points[:, 2] < roof[nearest, 2]-.35
 
 
-def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None):
+def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None,
+                   clean=False, infer_windows=False):
     """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
     roof = _roof_samples(points, voxel, guided)
     if roof is None:
         return None
+    if guided and clean:
+        from cleanup import stabilize_roof
+        stabilize_roof(roof, voxel)
     result = _roof_triangles(roof, voxel, guided=guided, ground=ground)
     if result is None:
         return None
@@ -233,7 +237,9 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     if guided and regular is None:
         roof, faces = _split_junctions(roof, faces, _perimeter(faces))
     sides = points[facade_mask(points, roof)] if guided else ()
-    if len(sides) >= 30 and len(ground) >= 6:
+    if guided and infer_windows and len(ground) >= 6:
+        roof, faces = _refine_edges(roof, faces, roof, voxel, budget)
+    elif len(sides) >= 30 and len(ground) >= 6:
         roof, faces = _refine_edges(roof, faces, sides, voxel, budget)
     boundary = _perimeter(faces)
     perimeter, ids = np.unique(boundary.ravel(), return_inverse=True)
@@ -258,7 +264,10 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     base_z = np.minimum(elevation - .08, rim[:, 2] - .05)
     edges = ids.reshape(-1, 2)
     if guided:
-        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget, refinement)
+        windows = [] if infer_windows else None
+        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget, refinement, windows)
+        if windows:
+            stats.update(window_layout=windows, inferred_windows=len(windows))
         stats.update(facade_samples=count, facade_coverage=round(coverage, 4))
     else:
         rings = rim[None].copy()

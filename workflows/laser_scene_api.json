@@ -32,7 +32,10 @@
       "bag_alignment": "Auto (TF / odometry)",
       "bag_target_frame": "",
       "bag_frame_limit": 0,
-      "refine_facades": true
+      "refine_facades": true,
+      "bag_metadata": "",
+      "infer_windows": false,
+      "clean_objects": true
     }
   },
   "1": {

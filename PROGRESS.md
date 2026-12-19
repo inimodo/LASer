@@ -1,10 +1,12 @@
 # LASer — Progress
 
-**Target** Windows 11 x64, private CPython 3.15.3 worker and a private 3.13.18 helper for Open3D and xatlas. ComfyUI keeps its own interpreter.
+**Target** Windows 11 x64, private CPython 3.15.3 worker and separate 3.13.18 helpers for geometry and the Ouster SDK. ComfyUI keeps its own interpreter.
 
 ## Implemented
 
-- The native workflow accepts indexed ROS1 PointCloud2 bags. Stage 02 caches registered blocks, supports frame limits and records poses for each valid cloud. It can use TF, odometry and static mounts, explicitly registered scans or optional local ICP.
+- Object cleanup checks detached clusters and local ground, prunes small mesh islands and fits local roof planes. Dense measured wall returns get priority for shallow reveals. Optional illustrative windows add recessed geometry and fallback pane colors, with counts in the manifest and Blender.
+
+- The native workflow accepts ROS1 PointCloud2 and Ouster PacketMsg bags. The isolated Ouster SDK uses sensor JSON, separates IMU packets and estimates motion per column. Stage 02 caches registered blocks, supports frame limits and records poses for each valid cloud. It can use TF, odometry and static mounts, explicitly registered scans or optional local ICP.
 - Street reconstruction can recover measured fronts without a roof. It aligns repeated depth steps, attaches short gaps to measured ground and records estimated base triangles. A small neural network learns local depth corrections from simulated planes and edges.
 - The main workflow has one project input node feeding six stages. Each stage has a report, a revision control and worker logs. Tiles and textures have image previews. Changing a texture or output setting reuses unaffected checkpoints. Existing six-stage, LASerScene and CampusRebuild prompts retain their original controls.
 - The main graph and Windows launcher share classification, tiling and reconstruction. Height and planarity estimates separate unlabeled terrain, roofs, vegetation and props. Only facade repair can change supplied vegetation labels. The worker groups objects across tiles, splits distinct canopy peaks and retains a shared metric scene origin.
@@ -16,9 +18,10 @@
 
 ## Verification
 
-- All 76 local tests passed on Linux. CPython 3.15.3 and the private geometry helper ran 74 tests. The two Blender API tests ran separately with bpy 5.3.1.
-- The synthetic ROS1 drive registered 72,723 points across three frames. ComfyUI exported the street and a 35,921-triangle facade with 16,903 neural depth estimates and no imagery. Blender 5.3.1 reopened and rendered the packed scene. GLB checks covered the window, bay, door recess and cornice. Toggling refinement reused the scan and tile stages.
-- A [public ROS1 bag](https://github.com/ANYbotics/point_cloud_io/tree/master/examples) with 11,612 RGB points in four map-frame clouds exported to GLB. The recording already uses registered coordinates. Test a representative drive for pose coverage, drift and street reconstruction.
+- All 81 local tests passed on Linux. CPython 3.15.3 and the private geometry helper ran 79 tests. The two Blender API tests ran separately with bpy 5.3.1.
+- ComfyUI 0.49.0 decoded a [public Ouster bag](https://github.com/ouster-lidar/ouster-sdk/blob/master/tests/bags/512x10_raw.bag) with embedded metadata and 28,751 returns. Three simulated OS-1-64 sweeps with the supplied legacy calibration produced 393,216 returns and exported to Blender without imagery. The original car recording was unavailable. Check SLAM drift on a real route.
+- A synthetic LAS and GeoTIFF test rendered in Blender 5.3.1 removed one floating cluster and added 16 illustrative windows. A separate noisy stepped roof test reduced RMS height error from 3.56 to 2.15 cm. A measured 11.5 cm recess and a 13 cm sill survived fitting. These synthetic checks do not establish survey accuracy.
+- Three PointCloud2 frames registered 72,723 points. Tests check the street, window, bay, door and cornice in GLB. A separate four-cloud public ROS1 recording exported to GLB.
 - A noisy four-tile test with roof gaps, pilasters and mislabeled walls produced one building. The earlier workflow made two buildings and 11 vegetation meshes from the same data. The 320 m² roof footprint measured about 321 m². On a separate 80 m synthetic facade, ray checks after simplification to 39,999 triangles found all five cornices at the expected median projection of 55 cm. This does not establish accuracy on the user's university.
 - ComfyUI 0.49.0 processed a synthetic LAS and 10 cm GeoTIFF through Blender export. With a 64 MiB test budget the 4096 px building and 2048 px terrain maps packed at 2496 and 1248 px. A separate four-tile scan RGB run reopened and rendered an 8192 px building with the Blender 5.3.1 Python API on CPU. Linux peak RSS was 1432 MiB for the worker and 1582 MiB for its largest child, measured separately on this small fixture.
 - A [public AHN3 crop](https://github.com/tudelft3d/3dfier/tree/master/example_data/ahn3) with 640,510 points ran through classification, grouping and building fitting across 56 tiles. Of 51 building groups, 21 supported some relief, 28 had inferred walls only and 2 lacked a reliable shell. Support was often sparse. No survey ground truth was available.

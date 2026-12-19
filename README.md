@@ -13,7 +13,7 @@
 Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for car scans, local neural wall refinement and adaptive 4K textures.
 
 1. In **00 · Project inputs**, paste `scan_path`. Leave `orthophotos` blank for scan color or select an ECW or GeoTIFF folder.
-2. **[Car scans](docs/guide.md#car-scans)** need one ROS1 bag with PointCloud2. Try `bag_frame_limit=30` first. Run branch **02** to check the topic and motion. Set `0` for the whole drive.
+2. **[Car scans](docs/guide.md#car-scans)** accept PointCloud2 or raw Ouster packets. For Ouster select `lidar.json` in `bag_metadata`. Try `bag_frame_limit=30` and check **02**. Use `0` for the full drive.
 3. Keep Poisson, Auto CUDA and a blank `worker_python`. Choose `output_mode` and run. Stage **06** shows the file path.
 
 | Output mode | What to open |
@@ -31,6 +31,6 @@ Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for car scans, l
 
 `.\run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`
 
-Use metres and include nearby ground. Check [wall support](docs/guide.md#building-walls) in **04** and CUDA in **05**. Unseen surfaces may be inferred or gray. [8K and texture preview](docs/guide.md#building-textures) · GLB limit 4 GiB.
+Include nearby ground for cleanup. Check **04** for [wall support](docs/guide.md#building-walls). Optional `infer_windows` adds illustrative windows to unseen walls. [8K and texture preview](docs/guide.md#building-textures) · GLB limit 4 GiB.
 
 [Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)

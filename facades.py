@@ -108,6 +108,16 @@ def _profile(samples, query, gap):
         estimate = layers[np.arange(len(xy)), coherent.argmax(axis=1)+1]
         keep = abs(values-estimate[:, None]) < .10
         depth = np.sum(values*keep, axis=1)/keep.sum(axis=1)
+        # With dense returns a shallow reveal often loses its edges to
+        # three slightly more distant masonry hits. Prefer a compact local
+        # consensus there. Retain the outer layer for overlapping balconies.
+        if indices.shape[1] >= 5:
+            local = samples[indices[:, :5], 2]
+            middle = np.median(local, axis=1)
+            agree = abs(local-middle[:, None]) < .05
+            dense = (distances[:, 4] < min(gap, .15)) & (agree.sum(axis=1) >= 4)
+            depth = np.where(dense & (abs(middle-depth) < .20),
+                             (local*agree).sum(axis=1)/agree.sum(axis=1), depth)
         result[start:start+len(xy)] = np.where(coherent.any(axis=1), depth, np.nan)
     return result
 
@@ -161,13 +171,13 @@ def _denoise(fitted):
     total, count = np.zeros_like(fitted), np.zeros_like(fitted)
     for i, j in np.ndindex(3, 3):
         other = padded[i:i+len(fitted), j:j+fitted.shape[1]]
-        close = abs(other-fitted) <= .075
+        close = abs(other-fitted) <= .052
         total += np.where(close, other, 0)
         count += close
     return np.divide(total, count, out=fitted, where=count > 0)
 
 
-def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None):
+def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None, windows=None):
     """Return successive rings from eave to ground, retaining one shared seam.
 
     Each straight run is a single depth field. Unsupported locations follow a
@@ -192,6 +202,9 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
     detail = min(2*budget, 2*len(candidates))
     limit = min(200000, max(12000, 2*budget + detail))
     rows = min(rows, max(1, limit//len(rim)), 512) if len(candidates) >= 6 else 1
+    if windows is not None:
+        rows = max(rows, min(int(np.ceil(height.max()/.22)), max(1, limit//len(rim)), 512))
+    illustrated = np.zeros(rows, bool)
     grid = np.broadcast_to(rim, (rows, *rim.shape)).copy()
     grid[:, :, 2] = _levels(rim[:, 2], base_z, rows)
     supported = np.zeros((rows, len(rim)), bool)
@@ -201,7 +214,8 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
     order = candidates[np.argsort(column[candidates])]
     counts = np.bincount(column[order], minlength=len(rim))
     offsets = np.r_[0, np.cumsum(counts)]
-    for ids, along, normal in _runs(xy, edges, max(.28, 1.5*voxel), counts):
+    runs = list(_runs(xy, edges, max(.28, 1.5*voxel), counts))
+    for ids, along, normal in runs:
         interior = ids[1:-1]
         line = xy[ids[0]] + np.outer(along[1:-1], [-normal[1], normal[0]])
         grid[:, interior, :2] = line
@@ -239,13 +253,18 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
         fitted = np.where(hits, fitted, baseline)
         room = .8*np.minimum(along[1:-1], along[-1]-along[1:-1])
         grid[:, interior, :2] += np.clip(fitted, -room, room)[:, :, None]*normal
+    if windows is not None:
+        from window_detail import window_bays
+        for ids, along, normal in runs:
+            for rows_used in window_bays(grid, rim, ids, along, normal, base_z, supported, windows):
+                illustrated[rows_used] = True
     # Estimate supported area in the unrolled wall chart, before decimation.
     a, b = edges.T
     weights = np.linalg.norm(xy[a]-xy[b], axis=1)*(height[a]+height[b])*.5
     support = supported.mean(axis=0)
     coverage = np.average((support[a]+support[b])*.5, weights=weights)
     # Do not tessellate every floor if the scan contains only a few ledges.
-    occupied = supported.any(axis=1)
+    occupied = supported.any(axis=1) | illustrated
     keep = occupied.copy()
     keep[:-1] |= occupied[1:]
     keep[1:] |= occupied[:-1]

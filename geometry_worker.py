@@ -95,7 +95,8 @@ def unwrap(mesh):
 
 
 class GeometryBuilder:
-    def __init__(self, *, method, device, voxel, tile_size, max_gap, triangle_budget, lods):
+    def __init__(self, *, method, device, voxel, tile_size, max_gap, triangle_budget, lods, clean_objects=False):
+        self.clean = clean_objects
         self.method, self.device = method, device
         self.voxel, self.tile_size = voxel, tile_size
         self.max_gap = max(max_gap, voxel * 3)
@@ -119,8 +120,12 @@ class GeometryBuilder:
         if shell is None:
             mesh = trim_mesh(mesh, points, key, self.tile_size, self.max_gap)
         if key is None and shell is None and len(mesh.triangles):
-            component, counts, _ = mesh.cluster_connected_triangles()
+            component, counts, areas = mesh.cluster_connected_triangles()
             tiny = np.asarray(counts) < min(100, max(counts)*.02)
+            if self.clean:
+                # A tiny detached patch can still have hundreds of triangles
+                # at high Poisson depth. Cull by physical area as well.
+                tiny |= np.asarray(areas) < min(.25, .02*max(areas))
             mesh.remove_triangles_by_mask(tiny[np.asarray(component)])
             mesh.remove_unreferenced_vertices()
         if len(mesh.triangles) > self.budget:

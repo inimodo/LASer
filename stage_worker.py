@@ -39,12 +39,16 @@ def scan(args, work):
     summary = f'{len(paths)} file(s) · {count:,} points\nExtent from local origin: {size} m\n'
     if 'rosbag' in info:
         bag = info['rosbag']
-        summary += (f'ROS1 PointCloud2 · {bag["topic"]} · {bag["frames"]} / {bag["available_frames"]} frames\n'
-                    f'{bag["source_frame"]} → {bag["target_frame"]} · {bag["alignment"]}\n'
+        if bag.get('decoder'):
+            summary += (f'ROS1 Ouster packets · {bag["topic"]} · {bag["frames"]} frames\n'
+                        f'{bag["sensor"]} · {bag["columns"]} × {bag["beams"]} · {bag["calibration"]}\n')
+        else:
+            summary += f'ROS1 PointCloud2 · {bag["topic"]} · {bag["frames"]} / {bag["available_frames"]} frames\n'
+        summary += (f'{bag["source_frame"]} → {bag["target_frame"]} · {bag["alignment"]}\n'
                     f'{bag["color_source"]} · no CRS supplied by ROS')
         if bag['chain']:
             summary += '\nPose sources: ' + ', '.join(step['source'] for step in bag['chain'])
-        if bag['alignment'] == 'Estimate motion (ICP)':
+        if bag['alignment'] in ('Estimate motion (ICP)', 'Ouster SLAM'):
             summary += '\nEstimated local trajectory. Check for drift.'
     else:
         summary += (f'CRS: {crs or "missing — verify metre units"}\n'
@@ -161,11 +165,22 @@ def _objects(args, keys, build, work, tmp, info):
     from instances import KINDS, ObjectIndex
     from facade_ai import FacadeFilter
     from street import street_surface
+    from cleanup import keep_returns
     log('Grouping objects across tile boundaries')
     index = ObjectIndex(keys, args, tmp)
     info['joined_wings'] = index.joined_wings
     counts = Counter()
+    clean = getattr(args, 'clean_objects', False)
+    info.update(clean_objects=clean, removed_samples=0, removed_objects=0)
     for label, tiles, xyz, colors, valid, ground in index.objects(info):
+        if clean:
+            keep = keep_returns(xyz, ground, label, args.voxel)
+            if keep.sum() < 30:
+                info['removed_objects'] += 1
+                info['removed_samples'] += len(xyz)
+                continue
+            info['removed_samples'] += int((~keep).sum())
+            xyz, colors, valid = xyz[keep], colors[keep], valid[keep]
         kind = KINDS[label]
         counts[kind] += 1
         name = f'{kind}_{counts[kind]:05d}'
@@ -190,7 +205,8 @@ def _objects(args, keys, build, work, tmp, info):
                 extra['facade'] = np.ones(len(xyz), bool)
         if shell is None and label == 2 and (guided or args.building_mode == 'Roof + inferred walls'):
             completed = building_shell(xyz, ground, args.voxel, guided=guided, max_gap=args.max_gap,
-                                       budget=args.triangle_budget, refinement=refinement)
+                                       budget=args.triangle_budget, refinement=refinement, clean=clean,
+                                       infer_windows=getattr(args, 'infer_windows', False))
             if completed is None:
                 info['warnings'].append(f'{name}: no reliable roof footprint. Using {args.method} on the samples.')
             else:
@@ -234,8 +250,8 @@ def mesh(args, work):
                 warnings=[], assets=[], vegetation_instances=[], cpu_threads=cpu_threads())
     if 'rosbag' in info:
         _copy_poses(info, args.tiles_folder, work)
-        if info['rosbag']['alignment'] == 'Estimate motion (ICP)':
-            info['warnings'].append('Estimated ICP trajectory in first-scan coordinates. Drift is possible.')
+        if info['rosbag']['alignment'] in ('Estimate motion (ICP)', 'Ouster SLAM'):
+            info['warnings'].append('Estimated trajectory in first-scan coordinates. Drift is possible.')
     if grouped:
         info.update(building_mode=args.building_mode, object_spacing_m=args.object_spacing)
         if info['selected_tile_count'] < info['tile_count']:
@@ -280,6 +296,12 @@ def mesh(args, work):
         summary += f'\n{street} measured street facades · {len(refined)} buildings refined with local neural filter'
         fill = sum(asset.get('roof_gap_fill_m2', 0.) for asset in assets)
         summary += f'\nRoof wings joined: {info["joined_wings"]} · {fill:.1f} m² of short roof gaps inferred'
+    if info.get('clean_objects'):
+        summary += f'\nCleanup · {info["removed_samples"]:,} returns · {info["removed_objects"]} whole objects removed'
+    info['inferred_windows'] = sum(a.get('inferred_windows', 0) for a in assets)
+    if info['inferred_windows']:
+        summary += f'\n{info["inferred_windows"]} illustrative windows (unmeasured)'
+        info['warnings'].append('Illustrative recessed windows are procedural estimates.')
     if fitted:
         coverage = np.mean([a['facade_coverage'] for a in fitted])
         sparse = sum(a['facade_coverage'] < .10 for a in fitted)
@@ -368,7 +390,7 @@ def bake(args, work):
                 size = max(256, resolution // (2 ** level))
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,
                                             size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4),
-                                            rasterizer=atlas, facade=facade)
+                                            rasterizer=atlas, facade=facade, windows=asset.get('window_layout'))
                 target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
                 if i == 1 and level == 0:

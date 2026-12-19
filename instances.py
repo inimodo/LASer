@@ -439,7 +439,7 @@ class ObjectIndex:
                 xyz = np.concatenate((xyz, points[mask]))
                 colors = np.concatenate((colors, rgb[mask]))
                 valid = np.concatenate((valid, rv[mask]))
-                if label == 2:
+                if label == 2 or getattr(args, "clean_objects", False):
                     ground = np.concatenate((ground, points[labels == 1]))
                     if len(ground) > args.max_points:
                         ground, = spatial_sample(ground, .4, args.max_points)

@@ -113,7 +113,29 @@ def _motion(reader, store, clouds, limit, requested):
     return graph
 
 
-def prepare(path, folder, *, bag_topic='', bag_target_frame='', bag_alignment=AUTO, bag_frame_limit=0):
+def _ouster(path, folder, topic, metadata, alignment, limit, target):
+    """Run the SDK in its own environment. It pins a different ROS library."""
+    import os
+    import subprocess
+    import sys
+
+    if target or alignment == REGISTERED:
+        raise ValueError('Raw Ouster packets are sensor-relative. Clear bag_target_frame and choose Auto for Ouster SLAM.')
+    python = Path(sys.prefix)/'ouster'/('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not python.is_file():
+        raise RuntimeError('Ouster decoder missing. Rerun setup_windows.cmd in the updated LASer folder.')
+    cmd = [str(python), '-E', '-s', '-X', 'utf8', str(Path(__file__).with_name('ouster_worker.py')),
+           str(path), str(folder), topic, metadata, alignment, str(limit)]
+    process = subprocess.run(cmd, check=False)
+    if process.returncode:
+        error = folder/'ouster_error.txt'
+        if error.exists():
+            raise ValueError(error.read_text(encoding='utf-8'))
+        raise RuntimeError(f'Ouster SDK failed (exit {process.returncode}). Check worker log and rerun setup_windows.cmd.')
+    return json.loads((folder/'ouster_report.json').read_text(encoding='utf-8'))
+
+
+def prepare(path, folder, *, bag_topic='', bag_target_frame='', bag_alignment=AUTO, bag_frame_limit=0, bag_metadata=''):
     """Stream messages into bounded point blocks. Only the pose index lives across frames."""
     try:
         from rosbags.rosbag1 import Reader, ReaderError
@@ -126,6 +148,12 @@ def prepare(path, folder, *, bag_topic='', bag_target_frame='', bag_alignment=AU
         raise ValueError('bag_target_frame only applies to Auto (TF / odometry). Clear it for local scans.')
     try:
         with Reader(path) as reader:
+            packets = {c.topic for c in reader.connections if c.msgcount and
+                       c.msgtype in ('ouster_ros/msg/PacketMsg', 'ouster_sensor_msgs/msg/PacketMsg')}
+            if packets and (bag_topic.strip() in packets or
+                            not any(c.msgtype == CLOUD and c.msgcount for c in reader.connections)):
+                return _ouster(path, folder, bag_topic.strip(), str(bag_metadata).strip().strip('"'),
+                               bag_alignment, bag_frame_limit, requested)
             clouds, available = _select(reader, bag_topic)
             total = sum(c.msgcount for c in clouds)
             count = min(total, bag_frame_limit or total)
@@ -135,14 +163,45 @@ def prepare(path, folder, *, bag_topic='', bag_target_frame='', bag_alignment=AU
                           available_frames=total, selected_frames=count, alignment=bag_alignment,
                           poses=POSES, input_file=Path(path).name)
             with (folder/POSES).open('w', encoding='utf-8') as log:
-                return _cache(reader, store, clouds, graph, requested, report, folder, log)
+                stream = _clouds(reader, store, clouds, graph, requested, report)
+                return cache_frames(stream, report, folder, log)
     except ReaderError as exc:
         raise ValueError(f'Cannot open indexed ROS1 bag v2.0 {Path(path).name}. '
                          f'Check its format and index. {exc}') from exc
 
 
-def _cache(reader, store, clouds, graph, requested, report, folder, log):
+def _clouds(reader, store, clouds, graph, requested, report):
     motion = ScanOdometry() if report['alignment'] == ICP else None
+    for _, recorded, raw in reader.messages(connections=clouds):
+        cloud = store.deserialize_ros1(raw, CLOUD)
+        t = stamp(cloud.header, recorded)
+        src = frame(cloud.header.frame_id)
+        decoded = decode(cloud)
+        result = None
+        if decoded is not None:
+            xyz, colors, valid, source = decoded
+            if 'source_frame' not in report:
+                if graph is not None:
+                    target, route, transform = graph.resolve(src, requested, report['selected_frames'] == 1)
+                else:
+                    target = 'first_scan' if motion else src or 'registered'
+                    route = []
+                report.update(source_frame=src, target_frame=target, chain=route, color_source=source)
+            if src != report['source_frame'] or source != report['color_source']:
+                raise ValueError('PointCloud2 frame or color encoding changed during the drive. Split this bag.')
+            if motion:
+                pose = motion.update(xyz)
+            elif graph is not None:
+                pose = transform(t)
+            else:
+                pose = np.eye(4)
+            xyz = xyz @ pose[:3, :3].T + pose[:3, 3]
+            result = xyz, colors, valid, dict(stamp_ns=t, source_to_target=pose.tolist())
+        yield cloud.width*cloud.height, result
+
+
+def cache_frames(stream, report, folder, log):
+    """Spool registered returns in the same format for both ROS decoders."""
     lower, upper = np.full(3, np.inf), np.full(3, -np.inf)
     blocks = points = frames = dropped = pending = 0
     maximum = 0.
@@ -158,48 +217,29 @@ def _cache(reader, store, clouds, graph, requested, report, folder, log):
             buffers.clear()
             pending = 0
 
-    for number, (_, recorded, raw) in enumerate(reader.messages(connections=clouds), 1):
-        cloud = store.deserialize_ros1(raw, CLOUD)
-        t = stamp(cloud.header, recorded)
-        src = frame(cloud.header.frame_id)
-        decoded = decode(cloud)
-        dropped += cloud.width*cloud.height
-        if decoded is not None:
-            xyz, colors, valid, source = decoded
+    for number, (size, result) in enumerate(stream, 1):
+        dropped += size
+        if result is not None:
+            xyz, colors, valid, pose = result
             dropped -= len(xyz)
-            if not frames:
-                if graph is not None:
-                    target, route, transform = graph.resolve(src, requested, limit == 1)
-                else:
-                    target = 'first_scan' if motion else src or 'registered'
-                    route = []
-                report.update(source_frame=src, target_frame=target, chain=route, color_source=source)
-            if src != report['source_frame'] or source != report['color_source']:
-                raise ValueError('PointCloud2 frame or color encoding changed during the drive. Split this bag.')
-            if motion:
-                pose = motion.update(xyz)
-            elif graph is not None:
-                pose = transform(t)
-            else:
-                pose = np.eye(4)
-            xyz = xyz @ pose[:3, :3].T + pose[:3, 3]
             lower = np.minimum(lower, xyz.min(axis=0))
             upper = np.maximum(upper, xyz.max(axis=0))
             maximum = max(maximum, float(colors.max()))
             points += len(xyz)
             frames += 1
-            print(json.dumps(dict(index=number, stamp_ns=t, source_to_target=pose.tolist())), file=log)
+            print(json.dumps(dict(index=number, **pose)), file=log)
             buffers.append((xyz, colors, valid))
             pending += len(xyz)
             if pending >= 250_000:
                 flush()
-        if number == limit or number % 100 == 0:
-            print(f'LASER_PROGRESS {number} {limit} Read {points:,} mobile points', flush=True)
+        if number == limit or number % 25 == 0:
+            total = limit or max(number, report['available_frames'])
+            print(f'LASER_PROGRESS {number} {total} Read {points:,} mobile points', flush=True)
         if number == limit:
             break
     flush()
     if not points:
-        raise ValueError('Selected PointCloud2 messages contain no finite XYZ points.')
+        raise ValueError('No usable scan frames. Check sensor calibration, valid ranges and packet coverage.')
     report.update(frames=frames, discarded_points=dropped, blocks=blocks,
                   origin=np.floor(lower).tolist(), maximum=upper.tolist(), points=points)
     if report['color_source'].startswith('LiDAR intensity'):
@@ -216,7 +256,8 @@ def chunks(folder, report):
 
 
 def add_arguments(parser):
-    parser.add_argument('--bag-topic', default='', help='One PointCloud2 topic. Auto if unique.')
+    parser.add_argument('--bag-metadata', default='', help='Ouster sensor metadata JSON')
+    parser.add_argument('--bag-topic', default='', help='PointCloud2 or raw Ouster LiDAR topic.')
     parser.add_argument('--bag-target-frame', default='', help='Fixed frame in the recorded TF graph')
     parser.add_argument('--bag-frame-limit', type=int, default=0, help='First N cloud messages. 0 reads all.')
     parser.add_argument('--bag-alignment', choices=[AUTO, REGISTERED, ICP], default=AUTO)

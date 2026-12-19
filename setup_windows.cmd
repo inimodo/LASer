@@ -37,6 +37,16 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 "%UV%" pip check --python "%WORKER%\geometry\Scripts\python.exe"
 if errorlevel 1 goto failed
+echo Installing the isolated Ouster LiDAR decoder and motion estimator.
+"%UV%" venv --no-project --managed-python --python 3.13.18 --allow-existing "%WORKER%\ouster"
+if errorlevel 1 goto failed
+set "OUSTER=%WORKER%\ouster\Scripts\python.exe"
+"%UV%" pip install --only-binary=:all: --python "%OUSTER%" -r "%~dp0requirements-ouster.txt"
+if errorlevel 1 goto failed
+"%UV%" pip check --python "%OUSTER%"
+if errorlevel 1 goto failed
+"%OUSTER%" -I -c "from ouster.sdk import core, mapping"
+if errorlevel 1 goto failed
 "%PY%" -E -s -X utf8 "%~dp0probe.py"
 if errorlevel 1 goto failed
 echo.

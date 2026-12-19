@@ -1,4 +1,6 @@
 """One project editor with separate, typed settings connections and debuggable stages."""
+from pathlib import Path
+
 from .blend_budget import DEFAULT_BUDGET_MIB
 from .bridge import OUTPUT_MODES
 from .workflow_nodes import (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LASerBake, LASerExport,
@@ -6,10 +8,11 @@ from .workflow_nodes import (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LAS
 
 
 BAG_FIELDS = {
-    'bag_topic': ('STRING', {'default': '', 'tooltip': 'PointCloud2 topic. Leave empty to detect a single topic.'}),
+    'bag_topic': ('STRING', {'default': '', 'tooltip': 'PointCloud2 or raw Ouster LiDAR topic. Auto if unique.'}),
     'bag_alignment': (['Auto (TF / odometry)', 'Already registered', 'Estimate motion (ICP)'],
-                      {'tooltip': 'Use recorded poses, confirm a fixed frame, or estimate a local trajectory from overlapping scans. ICP can drift.'}),
+                      {'tooltip': 'Auto uses Ouster SLAM for packets and TF/odometry for PointCloud2. Estimated motion can drift.'}),
     'bag_target_frame': ('STRING', {'default': '', 'tooltip': 'Optional fixed frame such as map. Auto uses the recorded TF or odometry chain.'}),
+    'bag_metadata': ('STRING', {'default': '', 'tooltip': 'Ouster sensor JSON. Leave blank for embedded metadata or lidar.json beside the bag.'}),
     'bag_frame_limit': ('INT', {'default': 0, 'min': 0, 'max': 10000000, 'control_after_generate': False,
                                 'tooltip': 'Read only the first N cloud messages for testing. 0 reads the whole drive.'}),
 }
@@ -19,7 +22,7 @@ GROUPS = {
     'runtime': ('backend', 'worker_python', 'wsl_distro', 'wsl_python', 'acceleration'),
     'source': ('scan_path', 'orthophotos', 'lidar_crs_override', *BAG_FIELDS),
     'tiles': ('tile_size_m', 'overlap_m', 'voxel_m', 'max_points_per_tile', 'segmentation', 'preview_tiles'),
-    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods', 'refine_facades'),
+    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods', 'refine_facades', 'infer_windows', 'clean_objects'),
     'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration'),
     'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
 }
@@ -82,19 +85,33 @@ class LASerInputs:
                 'control_after_generate': False,
                 'tooltip': 'Combined Blender texture estimate including mipmaps. 0 keeps full resolution.'
             }),
-            **BAG_FIELDS,
+            **{k: v for k, v in BAG_FIELDS.items() if k != 'bag_metadata'},
             'refine_facades': ('BOOLEAN', {'default': True, 'tooltip': 'Use a small locally trained neural depth filter on dense Scan-guided walls. No downloads.'}),
+            'bag_metadata': BAG_FIELDS['bag_metadata'],
+            'infer_windows': ('BOOLEAN', {'default': False, 'tooltip': 'Add illustrative recessed windows to unobserved, straight building walls. These are estimates.'}),
+            'clean_objects': ('BOOLEAN', {'default': True, 'tooltip': 'Reduce roof noise and remove small isolated airborne clusters near known ground.'}),
         }}
 
     @classmethod
     def IS_CHANGED(cls, scan_path, orthophotos, registered_photo_manifest, **kwargs):
-        return fingerprints(scan_path, orthophotos, registered_photo_manifest)
+        stamps = fingerprints(scan_path, orthophotos, registered_photo_manifest)
+        metadata = kwargs.get('bag_metadata', '')
+        if metadata:
+            sidecars = _stamp(metadata)
+        else:
+            paths = [Path(p) for p, *_ in stamps[0] if p.lower().endswith('.bag')]
+            sidecars = tuple(_stamp(str(file)) for p in paths for file in (
+                p.with_suffix('.json'), p.with_name(p.stem+'_metadata.json'),
+                p.with_name('lidar.json'), p.with_name('metadata.json')))
+        return ((stamps[0], sidecars), *stamps[1:])
 
     def run(self, **values):
         values.setdefault('blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         values.setdefault('refine_facades', False)  # existing API prompts
         for key, (kind, config) in BAG_FIELDS.items():
             values.setdefault(key, kind[0] if isinstance(kind, list) else config['default'])
+        values.setdefault('infer_windows', False)
+        values.setdefault('clean_objects', True)
         stamps = self.IS_CHANGED(**values)
         groups = {name: {key: values[key] for key in fields} for name, fields in GROUPS.items()}
         groups['source'].update(scan_stamp=stamps[0], image_stamp=stamps[1])
@@ -190,7 +207,8 @@ class LASerReconstruct(_ProjectStep, LASerMesh):
             triangle_budget=settings['triangle_budget'], max_gap=settings['max_gap_m'],
             vegetation=settings['vegetation'], lods=settings['generate_lods'],
             object_spacing=settings['object_spacing_m'], building_mode=settings['building_mode'],
-            refine_facades=settings['refine_facades']))
+            refine_facades=settings['refine_facades'], infer_windows=settings['infer_windows'],
+            clean_objects=settings['clean_objects']))
 
 
 class LASerTexture(_ProjectStep, LASerBake):

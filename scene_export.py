@@ -180,7 +180,7 @@ class SceneExporter:
             record = dict(name=name, geometry=geometry)
             if metadata:
                 for field in ('reconstruction', 'facade_coverage', 'facade_samples',
-                              'roof_sections', 'roof_gap_fill_m2', 'facade_refinement', 'neural_wall_samples'):
+                              'roof_sections', 'roof_gap_fill_m2', 'facade_refinement', 'neural_wall_samples', 'inferred_windows'):
                     if field in metadata:
                         record[field] = metadata[field]
             self.blend_images[key]['objects'].append(record)
