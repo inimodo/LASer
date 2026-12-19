@@ -19,6 +19,7 @@ def geometry_session(args, spool):
     options = {k: getattr(args, k) for k in (
         'method', 'device', 'voxel', 'tile_size', 'max_gap', 'triangle_budget', 'lods')}
     options['clean_objects'] = getattr(args, 'clean_objects', False)
+    options['street_lidar'] = getattr(args, 'street_lidar', False)
     if sys.version_info < (3, 14):
         from geometry_worker import GeometryBuilder
         yield GeometryBuilder(**options)

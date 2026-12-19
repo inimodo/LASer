@@ -10,10 +10,10 @@
 
 ### Run in ComfyUI
 
-Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for car scans, local neural wall refinement and adaptive 4K textures.
+Load a fresh **[laser_scene.json](workflows/laser_scene.json)**.
 
 1. In **00 · Project inputs**, paste `scan_path`. Leave `orthophotos` blank for scan color or select an ECW or GeoTIFF folder.
-2. **[Car scans](docs/guide.md#car-scans)** accept PointCloud2 or raw Ouster packets. For Ouster select `lidar.json` in `bag_metadata`. Try `bag_frame_limit=30` and check **02**. Use `0` for the full drive.
+2. **[Car scans](docs/guide.md#car-scans)** accept PointCloud2 or raw Ouster packets. Select the Ouster `lidar.json` in `bag_metadata`. Keep `bag_shading` on **Filtered intensity** for grayscale or choose **Neutral** to inspect geometry. Try `bag_frame_limit=30` first, then `0` for the full drive.
 3. Keep Poisson, Auto CUDA and a blank `worker_python`. Choose `output_mode` and run. Stage **06** shows the file path.
 
 | Output mode | What to open |

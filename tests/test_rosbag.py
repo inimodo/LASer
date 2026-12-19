@@ -127,6 +127,51 @@ class TestBag(unittest.TestCase):
         np.testing.assert_allclose(colors, [[.25]*3, [1.]*3])
         self.assertTrue(valid.all())
 
+    def test_intensity_bake_modes_share_a_registered_mesh(self):
+        from PIL import Image
+        from stage_worker import read_info, run_stage
+
+        store = ros_types()
+        xyz, _ = street()
+        with Writer(self.path) as writer:
+            topic = writer.add_connection('/points', CLOUD, typestore=store)
+            msg = cloud(store.types, 1, '/map', xyz, np.zeros(len(xyz)))
+            msg.fields[-1].name = 'intensity'
+            values = msg.data.view('<f4')[3::4]
+            values[:] = np.where(xyz[:, 0] > 0., 40., 20.)
+            values[::41] = 250.
+            writer.write(topic, 1, store.serialize_ros1(msg, CLOUD))
+
+        def stage(name, tag='', **options):
+            folder = self.root/(name+tag)
+            folder.mkdir()
+            run_stage(name, folder, options)
+            return str(folder)
+
+        scan = stage('scan', scan=str(self.path))
+        tiles = stage('tiles', scan_folder=scan, tile_size=30, overlap=2, voxel=.12, max_points=400000,
+                      preview_tiles=0, segmentation='Street LiDAR')
+        mesh = stage('mesh', tiles_folder=tiles, method='Poisson', device='cpu', triangle_budget=40000,
+                     max_gap=.7, vegetation='mesh', lods=False, building_mode='Scan-guided walls',
+                     object_spacing=.6, clean_objects=True)
+        for tag in ('Filtered intensity', 'Raw intensity', 'Neutral'):
+            settings = {} if tag == 'Filtered intensity' else dict(bag_shading=tag)
+            result = stage('bake', tag, tiles_folder=tiles, mesh_folder=mesh, orthophoto='',
+                           lidar_crs='', photos='', texture_size=256, acceleration='Auto', **settings)
+            report = read_info(result)
+            self.assertEqual(report['bag_shading'], tag)
+            self.assertAlmostEqual(report['rosbag']['intensity_levels'][2], .16, places=4)
+            with Image.open(Path(result)/'building_00001.png') as image:
+                gray = np.asarray(image)[:, :, 0]
+            if tag == 'Neutral':
+                self.assertEqual(np.ptp(gray), 0)
+            elif tag == 'Raw intensity':
+                self.assertEqual(gray.max(), 255)
+            else:
+                self.assertGreater(np.ptp(gray), 40)
+                self.assertLess(gray.max(), 230)
+                self.assertGreater(gray.min(), 60)
+
     def test_missing_poses_do_not_stack_scans(self):
         write_demo(self.path, poses=False, compression=None)
         with self.assertRaisesRegex(ValueError, 'Cannot align'):

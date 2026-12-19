@@ -17,8 +17,8 @@ Rerun **setup_windows.cmd** after updating, restart ComfyUI and load the [main g
 
 1. In **00**, select a single `.bag` in `scan_path`. Leave `orthophotos`, `registered_photo_manifest`, `lidar_crs_override` and `bag_target_frame` blank. Start with `bag_frame_limit=30`, `preview_tiles=0` and 1024 px textures. The frame limit bounds the drive before tiling. Use `0` to read all messages on the selected topic.
 2. Run the **Scan, frames & optional imagery** report branch. **02** selects a unique `sensor_msgs/PointCloud2` topic with metric XYZ, or an Ouster packet stream when there are no clouds. If there are several, set `bag_topic` to a listed name. To prefer Ouster over an existing cloud, enter the LiDAR packet topic explicitly. Other raw formats need conversion to PointCloud2. ROS2 SQLite and MCAP recordings need conversion.
-3. Check the source and output frames, motion and point count. For reconstruction use Z up, include the road, and inspect a short section for doubled curbs or smeared windows. Check **03** for building labels. A bag automatically enables street detection under the default segmentation. Choose `Street LiDAR` explicitly for a mobile LAS/LAZ.
-4. Keep `Scan-guided walls` and `refine_facades` on. Run through **04** to check street meshes and neural refinement. Compare with the switch off to reuse the registered scan and tile checkpoints. For denser scans try `voxel_m=0.08`, an 80,000 triangle budget and 4096 px textures before processing the full route.
+3. Check the source and output frames, motion and point count. For reconstruction use Z up, include the road, and inspect a short section for doubled curbs or smeared windows. Check **03** for building labels. Teal marks terrain, orange marks buildings, and green marks vegetation. A bag automatically enables street detection under the default segmentation. Choose `Street LiDAR` explicitly for a mobile LAS/LAZ.
+4. Keep `Scan-guided walls`, `clean_objects` and `refine_facades` on. Run through **04** to check street meshes and neural refinement. Compare with the switch off to reuse the registered scan and tile checkpoints. For denser scans try `voxel_m=0.08`, an 80,000 triangle budget and 4096 px textures before processing the full route.
 
 ### Raw Ouster bags
 
@@ -33,6 +33,18 @@ $python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 & $python .\project_cli.py "C:\Scans\drive.bag" scene-blend --bag-metadata "C:\Scans\lidar.json" --bag-frame-limit 30
 ```
 
+### Bag shading
+
+Load the current workflow after restarting ComfyUI. Stage **05** uses `bag_shading` only for intensity or reflectivity scans. Switching modes in **00** reuses the scan, labels and meshes. The CLI accepts the same names, for example `--bag-shading "Raw intensity"`.
+
+| Mode | Result |
+|---|---|
+| **Filtered intensity** (default) | A grayscale bake. Nearby 3D returns suppress speckles. The same 10th, 50th and 90th percentiles apply across the selected tiles so a bright reflector cannot set the exposure for the street. |
+| **Neutral** | Disable intensity to inspect geometry. Areas without imagery appear gray. |
+| **Raw intensity** | Previous behavior. Nearest return scaled by the maximum over the selected frames. Useful for comparing the filter. |
+
+Ouster reflectivity measures returned laser light. True facade color requires RGB points or aligned camera images. Photo projection still takes priority. If duplicate edges remain in Neutral, check motion alignment on a short segment and confirm the sensor JSON matches the recording. Increasing texture resolution cannot correct trajectory errors.
+
 ### PointCloud2 motion
 
 | Setting | When to use it |
@@ -43,7 +55,7 @@ $python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 
 Auto uses the header time or the recording time when the stamp is zero. It composes child-to-parent transforms and interpolates translations and rotations between samples at most one second apart. Missing mounting or synchronized poses can stop the run. Use `bag_frame_limit=1` for a single-cloud check. There is one transform per cloud. Fast turns, moving objects, rolling scans and accumulated ICP drift can distort results. Per-point motion correction, global loop closure and GPS georeferencing are outside this reader.
 
-**Color and scale** · Packed RGB/RGBA or separate color channels supply scan colors. Intensity or reflectivity alone produces grayscale scaled to the selection's maximum. Geometry alone uses neutral gray. A ROS map frame does not establish a geographic CRS. Only use orthophotos if the coordinates already match a known projected system and you supply that CRS.
+**Color and scale** · Packed RGB/RGBA or separate color channels supply scan colors. Intensity and reflectivity use [bag shading](#bag-shading). Geometry alone uses neutral gray. A ROS map frame does not establish a geographic CRS. Only use orthophotos if the coordinates already match a known projected system and you supply that CRS.
 
 **Output and disk** · Stage 02 caches aligned points on disk (about 37 bytes per point before tiling). The final `manifest.json` records the topic, frame chain, color source and local origin. For PointCloud2, `bag_poses.jsonl` contains a timestamp and 4×4 source-to-target transform for each usable cloud. Subtract `origin_lidar_xyz` after applying this transform to get metric scene coordinates. The full cache can be much larger than the compressed bag.
 
@@ -197,7 +209,7 @@ Both roof modes use top returns, reject long bridges and can straighten nearly r
 
 **Reading the result** · Select a building in Blender and open **Object Properties → Custom Properties**. `LASer reconstruction` gives the method. For roof-based meshes, `LASer wall scan support (%)` estimates the share of the wall area covered by consistent side returns before mesh simplification. A low value means most of the facade is inferred. It measures geometry support independently of color. The same information is in `manifest.json` as `reconstruction`, `facade_coverage` (0–1) and `facade_samples`. For the roof, check `roof_sections` and `roof_gap_fill_m2` per object. The scene total for joined wing groups is `joined_wings`. A fitted facade can still have `inferred_walls=true` because its base and gaps are estimated.
 
-**Street elevations** · Where a car sees a tall, thin facade without a roof, LASer can reconstruct a single front surface. It samples a vertical depth map, keeps measured relief and regularizes repeated edges on dense sections. It can extend the lower rim up to 50 cm to reach nearby measured ground. Check `aligned_edge_samples` and `inferred_base_triangles` in the manifest. Street coverage estimates the meshed fraction of the projected bounding rectangle. Unseen roofs and backs remain open. Corners or broad structures can fall back to the roof or surface mesher.
+**Street elevations** · Stage **03** checks for lines of tall sample columns even when a car sees no roof. Stage **04** pools neighboring depths in wall coordinates and preserves supported steps such as recessed panes and projecting sills. When one front cannot represent the building, LASer can fit multiple panels with separate UVs on the same object. Nearby panel ends can move up to 45 cm to meet at an estimated corner. A lower rim can extend up to 50 cm to reach nearby measured ground. The report counts panels and estimated joins. The manifest includes `street_panels`, `inferred_corner_joins` for multi-panel fits, `aligned_edge_samples` and `inferred_base_triangles`. Coverage estimates the meshed fraction of each projected rectangle, weighted by width. Broad structures and poorly supported walls can still fall back to the roof or surface mesher. Unseen roofs, backs and large gaps in the road remain open.
 
 **AI and photographs** · The default classifier and Poisson mesher use geometry. `refine_facades` enables a small local CPU neural network on sufficiently dense guided walls. It trains once per mesh process on simulated noisy planes and depth steps. It uses eight measured neighbors and limits each neural depth correction to 5 cm. The geometric steps to align edges and connect ground are separate. Check `facade_refinement`, `neural_wall_samples` and the Blender custom properties for actual use. Sparse walls can have no eligible neighborhoods. This depth filter uses no diffusion or external weights. The optional illustrative window layout is separate.
 

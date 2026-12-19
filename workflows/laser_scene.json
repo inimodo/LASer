@@ -12,7 +12,7 @@
       ],
       "size": [
         460,
-        1096
+        1124
       ],
       "flags": {},
       "order": 0,
@@ -105,7 +105,8 @@
         true,
         "",
         false,
-        true
+        true,
+        "Filtered intensity"
       ],
       "color": "#12464b",
       "bgcolor": "#1d343d"

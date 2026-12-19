@@ -35,7 +35,8 @@
       "refine_facades": true,
       "bag_metadata": "",
       "infer_windows": false,
-      "clean_objects": true
+      "clean_objects": true,
+      "bag_shading": "Filtered intensity"
     }
   },
   "1": {

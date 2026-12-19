@@ -11,12 +11,19 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
-def ground_mesh(pts, voxel):
+def ground_mesh(pts, voxel, budget=None):
     import open3d as o3d
     from scipy.spatial import Delaunay, QhullError
     # Select the measured point nearest the median height in each XY cell.
-    cell=np.floor(pts[:,:2]/voxel).astype(np.int64)
-    _,inv=np.unique(cell,axis=0,return_inverse=True)
+    # Keep street terrain a height field. Budget XY cells before triangulation
+    # to avoid folding its UVs or splitting a road into tiny texture islands.
+    spacing = voxel
+    for _ in range(4):
+        cell = np.floor(pts[:, :2]/spacing).astype(np.int64)
+        cells, inv = np.unique(cell, axis=0, return_inverse=True)
+        if budget is None or 2*len(cells) <= budget:
+            break
+        spacing *= np.sqrt(2.10*len(cells)/budget)
     inv = inv.ravel()
     order = np.lexsort((pts[:, 2], inv))
     counts = np.bincount(inv)
@@ -95,7 +102,8 @@ def unwrap(mesh):
 
 
 class GeometryBuilder:
-    def __init__(self, *, method, device, voxel, tile_size, max_gap, triangle_budget, lods, clean_objects=False):
+    def __init__(self, *, method, device, voxel, tile_size, max_gap, triangle_budget, lods, clean_objects=False, street_lidar=False):
+        self.street = street_lidar
         self.clean = clean_objects
         self.method, self.device = method, device
         self.voxel, self.tile_size = voxel, tile_size
@@ -109,7 +117,7 @@ class GeometryBuilder:
             mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(shell[0]),
                                              o3d.utility.Vector3iVector(shell[1]))
         elif terrain:
-            mesh = ground_mesh(points, max(.1, self.voxel))
+            mesh = ground_mesh(points, max(.1, self.voxel), self.budget if self.street else None)
             if mesh is None:
                 return None
         else:
@@ -128,13 +136,21 @@ class GeometryBuilder:
                 tiny |= np.asarray(areas) < min(.25, .02*max(areas))
             mesh.remove_triangles_by_mask(tiny[np.asarray(component)])
             mesh.remove_unreferenced_vertices()
+        planar_uv = terrain and self.street and len(mesh.triangles) <= self.budget
         if len(mesh.triangles) > self.budget:
             mesh = mesh.simplify_quadric_decimation(self.budget)
         mesh.remove_degenerate_triangles()
         mesh.remove_unreferenced_vertices()
         if len(mesh.triangles) < 4:
             return {}
-        levels = {0: unwrap(mesh)}
+        if planar_uv:
+            verts = np.asarray(mesh.vertices, dtype=np.float32)
+            faces = np.asarray(mesh.triangles, dtype=np.uint32)
+            xy = verts[:, :2]
+            uv = (xy-xy.min(axis=0))/np.maximum(np.ptp(xy, axis=0), 1.e-6)
+            levels = {0: (verts, faces, uv)}
+        else:
+            levels = {0: unwrap(mesh)}
         if self.lods:
             for lod, ratio in [(1, .5), (2, .15)]:
                 target = max(4, int(len(mesh.triangles) * ratio))

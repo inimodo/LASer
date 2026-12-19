@@ -197,7 +197,8 @@ def classify_drone(xyz, labels, *, repair=False, street=False):
         above = np.flatnonzero(eligible & (height > .18))
         if len(above) >= 30:
             side = xyz[above]
-            row = _wall_columns(side) | _facade_rows(side)
+            from street import wall_panels
+            row = (wall_panels(side) >= 0) | _wall_columns(side) | _facade_rows(side)
             if row.any():
                 row |= cKDTree(side[row]).query(side, distance_upper_bound=.23)[0] < .23
                 result[above[row]] = 2

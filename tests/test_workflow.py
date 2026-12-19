@@ -111,6 +111,8 @@ class TestGraph(unittest.TestCase):
             params = dict(API['13']['inputs'], scan_path=td)
             initial = editor.run(**params)
             self.assertTrue(initial[3]['refine_facades'])
+            changed = editor.run(**(params | dict(bag_shading='Neutral')))
+            self.assertEqual([i for i in range(6) if initial[i] != changed[i]], [4])
             for change in (dict(bag_topic='/front'), dict(bag_frame_limit=20),
                            dict(bag_target_frame='world'), dict(bag_alignment='Already registered'),
                            dict(refine_facades=False), {}):
@@ -123,6 +125,7 @@ class TestGraph(unittest.TestCase):
                                    if not k.startswith('bag_') and k != 'refine_facades'})
             self.assertEqual(legacy[1]['bag_frame_limit'], 0)
             self.assertFalse(legacy[3]['refine_facades'])
+            self.assertEqual(legacy[4]['bag_shading'], 'Filtered intensity')
 
     def test_stages_can_fail_retry_and_reexport(self):
         import laspy

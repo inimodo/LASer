@@ -96,6 +96,8 @@ def tiles(args, work):
     street = args.segmentation == 'Street LiDAR' or ('rosbag' in scan_info and
               args.segmentation in ('LAS + drone inference', 'LAS + facade repair'))
     counts = Counter()
+    from street_shading import IntensityRange
+    intensity = IntensityRange() if 'intensity_scale' in scan_info.get('rosbag', {}) else None
     inferred = linked = repaired = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
         spool = Path(raw)
@@ -118,6 +120,8 @@ def tiles(args, work):
                 owned = np.all(tile_indices(xyz[source_ids], args.tile_size) == key, axis=1)
                 linked += int(owned.sum())
                 repaired += int(np.count_nonzero(prior[source_ids[owned]] == 3))
+            if intensity is not None:
+                intensity.update(colors, valid)
             if i == 1:
                 tile_preview(work / 'preview.png', xyz, labels)
             amounts = np.bincount(labels, minlength=5)
@@ -134,6 +138,8 @@ def tiles(args, work):
                 scan_bounds=scan_info.get('bounds'))
     if 'rosbag' in scan_info:
         info['rosbag'] = scan_info['rosbag']
+        if intensity is not None:
+            info['rosbag']['intensity_levels'] = intensity.levels().tolist()
         _copy_poses(info, args.scan_folder, work)
     summary = (f'{len(selected):,} / {len(keys):,} tiles selected\n'
                f'{sum(counts.values()):,} samples incl. overlap\n' +
@@ -245,6 +251,7 @@ def mesh(args, work):
     info = read_info(args.tiles_folder)
     keys = [tuple(k) for k in info.pop('keys')]
     args.voxel, args.tile_size, args.max_points = info['voxel'], info['tile_size'], info['max_points']
+    args.street_lidar = info.get('street_lidar', False)
     grouped = hasattr(args, 'object_spacing')
     info.update(method=args.method, vegetation=args.vegetation, max_gap=args.max_gap,
                 warnings=[], assets=[], vegetation_instances=[], cpu_threads=cpu_threads())
@@ -260,6 +267,9 @@ def mesh(args, work):
         for i, key in enumerate(keys, 1):
             with np.load(tile_path(args.tiles_folder, key), allow_pickle=False) as tile:
                 xyz, labels = tile['xyz'], tile['labels']
+            if info.get('street_lidar') and getattr(args, 'clean_objects', False):
+                from street import smooth_road
+                xyz[labels == 1] = smooth_road(xyz[labels == 1])
             if grouped:
                 labels[labels >= 2] = 255  # separate whole objects below
             for name, kind, ix, levels in mesh_parts(args, key, xyz, labels, build, info):
@@ -293,7 +303,10 @@ def mesh(args, work):
     if info.get('building_mode') == 'Scan-guided walls':
         refined = [a for a in assets if a.get('neural_wall_samples')]
         street = info['reconstruction_counts'].get('Measured street facade', 0)
-        summary += f'\n{street} measured street facades · {len(refined)} buildings refined with local neural filter'
+        panels = sum(a.get('street_panels', 0) for a in assets)
+        joins = sum(a.get('inferred_corner_joins', 0) for a in assets)
+        summary += (f'\n{street} street buildings · {panels} measured panels · {joins} inferred corner joins'
+                    f'\n{len(refined)} buildings refined with local neural filter')
         fill = sum(asset.get('roof_gap_fill_m2', 0.) for asset in assets)
         summary += f'\nRoof wings joined: {info["joined_wings"]} · {fill:.1f} m² of short roof gaps inferred'
     if info.get('clean_objects'):
@@ -355,8 +368,16 @@ def bake(args, work):
         from orthophoto import OrthophotoProjector
         ortho = OrthophotoProjector(args.orthophoto, info['crs'], info.get('scan_bounds'))
         sources.append('orthophoto')
-    if info.pop('has_rgb'):
-        sources.append(info.get('rosbag', {}).get('color_source', 'LAS RGB'))
+    bag = info.get('rosbag', {})
+    shading = None
+    if 'intensity_scale' in bag:
+        shading = getattr(args, 'bag_shading', 'Filtered intensity')
+        info['bag_shading'] = shading
+    if info.pop('has_rgb') and shading != 'Neutral':
+        sources.append(shading or bag.get('color_source', 'LAS RGB'))
+    elif shading == 'Neutral':
+        if not sources:
+            sources.append('neutral_gray')
     elif not sources:
         info['warnings'].append('No scan RGB or imagery. Textures are neutral gray.')
     else:
@@ -384,6 +405,12 @@ def bake(args, work):
             else:
                 ix = np.load(Path(args.mesh_folder) / (asset['name'] + '.npy'), allow_pickle=False)
                 support = xyz[ix], colors[ix], valid[ix]
+            if shading == 'Filtered intensity':
+                from street_shading import filtered_intensity
+                levels = bag.get('intensity_levels', [0., .5, 1.])
+                support = support[0], filtered_intensity(*support, levels), support[2]
+            elif shading == 'Neutral':
+                support = support[0], support[1], np.zeros_like(support[2])
             resolution = texture_resolution(asset, support[0], args.texture_size,
                                             getattr(args, 'adaptive_textures', False))
             for name, level, target in variants(asset):

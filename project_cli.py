@@ -10,7 +10,7 @@ from stage_worker import run_stage
 
 def build(scan, mode, orthophotos='', lidar_crs='', *, output=None, tile_size=30, texture_size=4096,
           bag_topic='', bag_alignment='Auto (TF / odometry)', bag_target_frame='', bag_frame_limit=0,
-          bag_metadata='', infer_windows=False, clean_objects=True):
+          bag_metadata='', infer_windows=False, clean_objects=True, bag_shading='Filtered intensity'):
     out = Path(output) if output else Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}'
     with tempfile.TemporaryDirectory(prefix='laser-') as tmp:
         def execute(stage, **params):
@@ -30,7 +30,7 @@ def build(scan, mode, orthophotos='', lidar_crs='', *, output=None, tile_size=30
                          object_spacing=.6, refine_facades=True, infer_windows=infer_windows, clean_objects=clean_objects)
         baked = execute('bake', tiles_folder=tiles, mesh_folder=meshes, orthophoto=str(orthophotos),
                         lidar_crs=lidar_crs, photos='', texture_size=texture_size, adaptive_textures=True,
-                        acceleration='Auto')
+                        acceleration='Auto', bag_shading=bag_shading)
         execute('export', mesh_folder=meshes, bake_folder=baked, output=str(out), mode=mode)
     return out
 
@@ -43,6 +43,8 @@ if __name__ == '__main__':
     parser.add_argument('lidar_crs', nargs='?', default='')
     from rosbag_reader import add_arguments
     add_arguments(parser)
+    parser.add_argument('--bag-shading', choices=['Filtered intensity', 'Neutral', 'Raw intensity'],
+                        default='Filtered intensity')
     parser.add_argument('--infer-windows', action='store_true')
     parser.add_argument('--no-clean-objects', dest='clean_objects', action='store_false')
     build(**vars(parser.parse_args()))

@@ -23,7 +23,7 @@ GROUPS = {
     'source': ('scan_path', 'orthophotos', 'lidar_crs_override', *BAG_FIELDS),
     'tiles': ('tile_size_m', 'overlap_m', 'voxel_m', 'max_points_per_tile', 'segmentation', 'preview_tiles'),
     'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods', 'refine_facades', 'infer_windows', 'clean_objects'),
-    'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration'),
+    'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration', 'bag_shading'),
     'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
 }
 
@@ -90,6 +90,8 @@ class LASerInputs:
             'bag_metadata': BAG_FIELDS['bag_metadata'],
             'infer_windows': ('BOOLEAN', {'default': False, 'tooltip': 'Add illustrative recessed windows to unobserved, straight building walls. These are estimates.'}),
             'clean_objects': ('BOOLEAN', {'default': True, 'tooltip': 'Reduce roof noise and remove small isolated airborne clusters near known ground.'}),
+            'bag_shading': (['Filtered intensity', 'Neutral', 'Raw intensity'],
+                            {'tooltip': 'Grayscale ROS intensity only. Neutral disables it. RGB and photos are unchanged.'}),
         }}
 
     @classmethod
@@ -112,6 +114,7 @@ class LASerInputs:
             values.setdefault(key, kind[0] if isinstance(kind, list) else config['default'])
         values.setdefault('infer_windows', False)
         values.setdefault('clean_objects', True)
+        values.setdefault('bag_shading', 'Filtered intensity')
         stamps = self.IS_CHANGED(**values)
         groups = {name: {key: values[key] for key in fields} for name, fields in GROUPS.items()}
         groups['source'].update(scan_stamp=stamps[0], image_stamp=stamps[1])
@@ -220,7 +223,8 @@ class LASerTexture(_ProjectStep, LASerBake):
             'bake', meshes, tiles_folder=meshes['tiles'].name, mesh_folder=meshes['mesh'].name,
             texture_size=int(settings['texture_size']), orthophoto=_path(settings['orthophotos']),
             lidar_crs=settings['lidar_crs_override'].strip(), photos=_path(settings['registered_photo_manifest']),
-            adaptive_textures=settings['adaptive_textures'], acceleration=settings['acceleration']))
+            bag_shading=settings['bag_shading'], adaptive_textures=settings['adaptive_textures'],
+            acceleration=settings['acceleration']))
 
 
 class LASerSave(_ProjectStep, LASerExport):
