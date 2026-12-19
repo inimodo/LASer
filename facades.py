@@ -177,7 +177,7 @@ def _denoise(fitted):
     return np.divide(total, count, out=fitted, where=count > 0)
 
 
-def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None, windows=None):
+def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None, windows=None, *, field=None):
     """Return successive rings from eave to ground, retaining one shared seam.
 
     Each straight run is a single depth field. Unsupported locations follow a
@@ -196,11 +196,16 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
         distance = cKDTree(points[candidates]).query(points[candidates], k=4,
                                                      workers=cpu_threads())[0][:, -1]
         candidates = candidates[distance <= min(.85, max(max_gap, 3*voxel))]
-    rows = int(np.ceil(height.max()/max(.16, voxel*1.5)))
+    spacing = max(.065, voxel) if field is not None else max(.16, voxel*1.5)
+    rows = int(np.ceil(height.max()/spacing))
     # Preserve vertical sampling on large facades where a row every metre
     # could miss an entire cornice. The final per-object face cap still applies.
     detail = min(2*budget, 2*len(candidates))
     limit = min(200000, max(12000, 2*budget + detail))
+    if field is not None:
+        # The city graph closes each solid without decimation. Preserve the
+        # measured footprint and fit only as many rows as the remaining budget allows.
+        limit = budget//2
     rows = min(rows, max(1, limit//len(rim)), 512) if len(candidates) >= 6 else 1
     if windows is not None:
         rows = max(rows, min(int(np.ceil(height.max()/.22)), max(1, limit//len(rim)), 512))
@@ -239,6 +244,8 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
         hits = np.isfinite(fitted)
         if np.count_nonzero(hits.any(axis=0)) < 2:
             continue
+        if field is not None:
+            fitted = field.relief(samples, query, fitted.ravel(), max(.085, spacing)).reshape(z.shape)
         if refinement is not None:
             fitted = refinement.apply(fitted)
         fitted = _denoise(fitted)

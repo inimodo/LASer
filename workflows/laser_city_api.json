@@ -1,0 +1,185 @@
+{
+  "1": {
+    "class_type": "LASerCityInputs",
+    "inputs": {
+      "scan_path": "C:/Scans/site.las",
+      "orthophotos": "",
+      "lidar_crs_override": "",
+      "registered_photo_manifest": "",
+      "output_mode": "scene-blend",
+      "output_folder": "LASer_City",
+      "preview_tiles": 0,
+      "confidence": 0.7,
+      "min_samples": 55,
+      "object_spacing_m": 0.48,
+      "voxel_m": 0.075,
+      "triangle_budget": 180000,
+      "min_scan_support": 0.65,
+      "texture_size": "4096",
+      "adaptive_textures": true,
+      "blender_texture_budget_mib": 3072,
+      "tile_size_m": 30,
+      "overlap_m": 2,
+      "max_points_per_tile": 400000,
+      "acceleration": "Auto (CUDA / CPU)",
+      "worker_python": ""
+    }
+  },
+  "2": {
+    "class_type": "LASerCityRead",
+    "inputs": {
+      "settings": [
+        "1",
+        0
+      ],
+      "revision": 0
+    }
+  },
+  "9": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "2",
+        1
+      ]
+    }
+  },
+  "3": {
+    "class_type": "LASerCityClasses",
+    "inputs": {
+      "scan": [
+        "2",
+        0
+      ],
+      "settings": [
+        "1",
+        1
+      ],
+      "revision": 0
+    }
+  },
+  "10": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "3",
+        1
+      ]
+    }
+  },
+  "4": {
+    "class_type": "LASerCityInstances",
+    "inputs": {
+      "tiles": [
+        "3",
+        0
+      ],
+      "settings": [
+        "1",
+        2
+      ],
+      "revision": 0
+    }
+  },
+  "11": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "4",
+        1
+      ]
+    }
+  },
+  "5": {
+    "class_type": "LASerCityModels",
+    "inputs": {
+      "instances": [
+        "4",
+        0
+      ],
+      "settings": [
+        "1",
+        3
+      ],
+      "revision": 0
+    }
+  },
+  "12": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "5",
+        1
+      ]
+    }
+  },
+  "6": {
+    "class_type": "LASerCityVerify",
+    "inputs": {
+      "candidates": [
+        "5",
+        0
+      ],
+      "settings": [
+        "1",
+        4
+      ],
+      "revision": 0
+    }
+  },
+  "13": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "6",
+        1
+      ]
+    }
+  },
+  "7": {
+    "class_type": "LASerTexture",
+    "inputs": {
+      "meshes": [
+        "6",
+        0
+      ],
+      "settings": [
+        "1",
+        5
+      ],
+      "revision": 0
+    }
+  },
+  "14": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "7",
+        1
+      ]
+    }
+  },
+  "8": {
+    "class_type": "LASerSave",
+    "inputs": {
+      "textured_scene": [
+        "7",
+        0
+      ],
+      "settings": [
+        "1",
+        6
+      ],
+      "revision": 0
+    }
+  },
+  "15": {
+    "class_type": "PreviewAny",
+    "inputs": {
+      "source": [
+        "8",
+        3
+      ]
+    }
+  }
+}

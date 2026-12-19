@@ -8,10 +8,10 @@ from campus_core import cpu_threads
 from facades import below_eaves, fit_walls
 
 
-def _roof_samples(points, voxel, guided):
+def _roof_samples(points, voxel, guided, *, dense=False):
     # Use the highest return per XY cell. Reject isolated spikes and vertical-wall
     # returns below neighbouring eaves. Keep original world positions and slopes.
-    cell = np.floor(points[:, :2]/max(voxel, .12)).astype(np.int64)
+    cell = np.floor(points[:, :2]/max(voxel, .055 if dense else .12)).astype(np.int64)
     order = np.argsort(-points[:, 2], kind='stable')
     _, ids = np.unique(cell[order], axis=0, return_index=True)
     roof = points[order[ids]].astype(float)
@@ -121,7 +121,7 @@ def _split_junctions(roof, faces, boundary):
     return np.vstack((roof, roof[copies])), faces
 
 
-def _refine_edges(roof, faces, sides, voxel, budget):
+def _refine_edges(roof, faces, sides, voxel, budget, *, dense=False):
     """Subdivide long eaves and their incident roof triangles, with no T-junctions."""
     boundary, owners = _perimeter(faces, owners=True)
     a, b = boundary.T
@@ -130,8 +130,17 @@ def _refine_edges(roof, faces, sides, voxel, budget):
     lengths = np.linalg.norm(roof[b, :2]-roof[a, :2], axis=1)
     centers = (roof[b, :2]+roof[a, :2])*.5
     near = cKDTree(sides[:, :2]).query(centers)[0] <= 1.8 + .5*lengths
-    step = max(.13, voxel*1.35, lengths[near].sum()/min(10000, max(512, budget//24)))
-    divisions = np.where(near, np.ceil(lengths/step), 1).astype(int)
+    if dense:
+        # Keep the original roof triangulation when possible. Subdivide eaves
+        # according to wall area left in the budget after both horizontal caps.
+        height = max(1., np.median(roof[a, 2])-np.percentile(sides[:, 2], 2))
+        area = lengths[near].sum()*height
+        quads = max(1, budget//2-len(faces))
+        step = max(.06, voxel, np.sqrt(area/quads))
+        divisions = np.where(near, np.maximum(1, np.rint(lengths/step)), 1).astype(int)
+    else:
+        step = max(.13, voxel*1.35, lengths[near].sum()/min(10000, max(512, budget//24)))
+        divisions = np.where(near, np.ceil(lengths/step), 1).astype(int)
     split = np.flatnonzero(divisions > 1)
     if not len(split):
         return roof, faces
@@ -217,9 +226,9 @@ def facade_mask(points, roof):
 
 
 def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None,
-                   clean=False, infer_windows=False):
+                   clean=False, infer_windows=False, field=None):
     """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
-    roof = _roof_samples(points, voxel, guided)
+    roof = _roof_samples(points, voxel, guided, dense=field is not None)
     if roof is None:
         return None
     if guided and clean:
@@ -235,12 +244,24 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     if regular is not None:
         roof, faces, area = regular
     if guided and regular is None:
+        original = len(roof)
         roof, faces = _split_junctions(roof, faces, _perimeter(faces))
+        if field is not None and len(roof) > original:
+            # Give pinched eaves physical separation as well as different
+            # indices. Otherwise welding UV seams reconnects the two fans.
+            incident, first = np.unique(faces.ravel(), return_index=True)
+            copies = incident >= original
+            inside = roof[faces[first[copies]//3]].mean(axis=1)
+            roof[incident[copies]] += .025*(inside-roof[incident[copies]])
+    roof_data = roof.copy() if field is not None else None
     sides = points[facade_mask(points, roof)] if guided else ()
     if guided and infer_windows and len(ground) >= 6:
         roof, faces = _refine_edges(roof, faces, roof, voxel, budget)
     elif len(sides) >= 30 and len(ground) >= 6:
-        roof, faces = _refine_edges(roof, faces, sides, voxel, budget)
+        roof, faces = _refine_edges(roof, faces, sides, voxel, budget, dense=field is not None)
+    if field is not None:
+        z = field.fit(roof_data[:, :2], roof_data[:, 2], roof[:, :2], max(.14, 2*voxel))
+        roof[:, 2] += np.clip(z-roof[:, 2], -.045, .045)
     boundary = _perimeter(faces)
     perimeter, ids = np.unique(boundary.ravel(), return_inverse=True)
     rim = roof[perimeter]
@@ -265,7 +286,9 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     edges = ids.reshape(-1, 2)
     if guided:
         windows = [] if infer_windows else None
-        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget, refinement, windows)
+        wall_budget = budget if field is None else max(0, budget-2*len(faces))
+        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, wall_budget,
+                                           refinement, windows, field=field)
         if windows:
             stats.update(window_layout=windows, inferred_windows=len(windows))
         stats.update(facade_samples=count, facade_coverage=round(coverage, 4))
@@ -274,6 +297,10 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
         rings[0, :, 2] = base_z
     # The upper row references the actual roof vertices. Every lower row
     # shares edges with the next, including around courtyard openings.
+    if field is not None:
+        stats.update(roof_triangles=len(faces), wall_rows=len(rings))
+        # Close the ground contact with the same triangulation as the roof.
+        rings[-1, :, :2] = rim[:, :2]
     rows = np.arange(rings.shape[0]*len(rim)).reshape(-1, len(rim)) + len(roof)
     index = np.vstack((perimeter, rows))
     a, b = index[:-1, edges].reshape(-1, 2).T

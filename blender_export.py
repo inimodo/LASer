@@ -14,20 +14,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blend_budget import building_image, describe, fit, image_limit, texture_plan
 
 
-def create_object(scene, groups, name, geometry, material):
+def create_object(scene, groups, name, geometry, material, semantic=None):
     """Import one indexed Z-up mesh at a time, keeping each object's pivot local."""
     with np.load(geometry, allow_pickle=False) as arrays:
         vertices = np.ascontiguousarray(arrays['verts'], dtype=np.float32)
         indices = np.ascontiguousarray(arrays['faces'], dtype=np.int32).ravel()
         uvs = np.ascontiguousarray(arrays['uv'], dtype=np.float32)
     group = {'building': 'Buildings', 'tree': 'Trees', 'prop': 'Props'}.get(name.split('_')[0])
+    loop_uv = uvs[indices]
+    if semantic:
+        group = {'building': 'Buildings', 'tree': 'Trees', 'shrub': 'Shrubs', 'vehicle': 'Vehicles',
+                 'fence': 'Fences', 'street_lamp': 'Street lamps', 'pole': 'Poles', 'sign': 'Signs',
+                 'road': 'Roads', 'ground': 'Terrain'}[semantic]
+        # UV charts share positions. Blender stores UVs per loop, so keep
+        # a single connected mesh even at the roof/floor and radial seams.
+        vertices, remap = np.unique(vertices, axis=0, return_inverse=True)
+        indices = remap.ravel()[indices].astype(np.int32)
     pivot = np.zeros(3, dtype=np.float32)
-    if group:
+    if group and semantic not in ('ground', 'road'):
         lo, hi = vertices.min(axis=0), vertices.max(axis=0)
         pivot[:2] = (lo[:2]+hi[:2])*.5
         pivot[2] = lo[2]
         vertices -= pivot
-    else:
+    elif not group:
         group = 'Terrain' if 'terrain' in name else 'Other'
     if group not in groups:
         groups[group] = bpy.data.collections.new(group)
@@ -42,7 +51,7 @@ def create_object(scene, groups, name, geometry, material):
     mesh.polygons.foreach_set('loop_start', np.arange(0, len(indices), 3, dtype=np.int32))
     mesh.update(calc_edges=True)
     layer = mesh.uv_layers.new(name='UVMap', do_init=False)
-    layer.uv.foreach_set('vector', uvs[indices].ravel())
+    layer.uv.foreach_set('vector', loop_uv.ravel())
     mesh.materials.append(material)
     obj = bpy.data.objects.new(name, mesh)
     obj.location = pivot
@@ -152,7 +161,16 @@ def build(source, budget):
         for asset in row['objects']:
             name = asset['name']
             mat = create_material(name, image)
-            obj = create_object(scene, groups, name, source.parent / asset['geometry'], mat)
+            obj = create_object(scene, groups, name, source.parent / asset['geometry'], mat,
+                                asset.get('semantic_class'))
+            if 'semantic_class' in asset:
+                obj['LASer class'] = asset['semantic_class']
+                obj['LASer closed solid'] = asset['closed_solid']
+                obj['LASer RBF units'] = asset['surface_units']
+                if asset['closed_solid']:
+                    obj['LASer class score'] = asset['confidence']
+                    obj['LASer ground contact'] = asset['ground_contact']
+                    obj['LASer scan support (%)'] = round(100*asset['scan_support'], 2)
             if 'reconstruction' in asset:
                 obj['LASer reconstruction'] = asset['reconstruction']
             if 'facade_coverage' in asset:

@@ -17,6 +17,27 @@ from scene_export import SceneExporter
 
 @unittest.skipUnless(importlib.util.find_spec('bpy'), 'requires the separate Blender Python module')
 class TestBlenderAPI(unittest.TestCase):
+    def test_city_blender_welds_uv_seams_without_losing_loop_coordinates(self):
+        import bpy
+        import blender_export
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        corners = np.array([[4, 3, 2], [5, 3, 2], [4, 4, 2], [4, 3, 3]], np.float32)
+        v = corners[[0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3]]
+        uv = np.arange(24, dtype=np.float32).reshape(-1, 2)/24.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'solid.npz'
+            np.savez(path, verts=v, faces=np.arange(12).reshape(4, 3), uv=uv)
+            obj = blender_export.create_object(bpy.context.scene, {}, 'street_lamp_00001', path,
+                                               bpy.data.materials.new('Lamp'), semantic='street_lamp')
+        self.assertEqual(obj.users_collection[0].name, 'Street lamps')
+        self.assertEqual(len(obj.data.vertices), 4)
+        self.assertEqual(len(obj.data.edges), 6)
+        np.testing.assert_allclose([obj.data.vertices[i.vertex_index].co+obj.location for i in obj.data.loops], v)
+        coords = np.empty(24, np.float32)
+        obj.data.uv_layers.active.uv.foreach_get('vector', coords)
+        np.testing.assert_allclose(coords.reshape(-1, 2), uv)
+
     def test_new_scene_and_legacy_recovery(self):
         import bpy
         import blender_export

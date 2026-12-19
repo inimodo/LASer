@@ -150,7 +150,8 @@ ATLAS_BAND_PIXELS = 2 * 1024**2
 
 
 def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
-                 photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None, windows=None):
+                 photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None, windows=None,
+                 neutral_uv=None):
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     from acceleration import ColorLookup, TextureRasterizer
@@ -183,6 +184,18 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
         if not mask.any():
             continue
         valid[band] = mask
+        if neutral_uv is not None:
+            # Keep the unobserved closing cap in the atlas, but exclude it
+            # from projection and nearest-return transfer (including roof RGB).
+            u0, v0, u1, v1 = neutral_uv
+            box = np.rint(np.array([1-v1, 1-v0, u0, u1])*texture_size).astype(int)
+            area = np.s_[max(0, box[0]-start):max(0, box[1]-start), box[2]:box[3]]
+            hidden = mask[area]
+            neutral += np.count_nonzero(hidden)
+            img[band][area][hidden] = 140
+            hidden[:] = False
+            if not mask.any():
+                continue
         flat, normals = positions[mask], normals[mask]
         del positions
         colors = np.full((len(flat), 3), .55, np.float32)

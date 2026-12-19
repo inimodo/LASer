@@ -41,7 +41,8 @@ def _stage(name, previous, **params):
     # branch never modifies an existing checkpoint, even when two exports share it.
     state = previous.copy()
     cache = _Checkpoint(name)
-    state[name] = cache
+    # Downstream texture/export stages can only see the approved mesh checkpoint.
+    state['mesh' if name == 'verify' else name] = cache
     folder = Path(cache.name)
     cmd = state['native']
     script = ROOT / 'stage_worker.py'

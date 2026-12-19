@@ -93,12 +93,15 @@ def tiles(args, work):
         raise ValueError('Overlap must be less than half the tile size.')
     scan_info = read_info(args.scan_folder)
     source = Path(scan_info['scan'])
+    city = args.segmentation == 'City AI'
+    if city and 'rosbag' in scan_info:
+        raise ValueError('City AI requires aerial LAS/LAZ. Use laser_scene.json for street scans.')
     street = args.segmentation == 'Street LiDAR' or ('rosbag' in scan_info and
               args.segmentation in ('LAS + drone inference', 'LAS + facade repair'))
     counts = Counter()
     from street_shading import IntensityRange
     intensity = IntensityRange() if 'intensity_scale' in scan_info.get('rosbag', {}) else None
-    inferred = linked = repaired = 0
+    inferred = linked = repaired = roads = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
         spool = Path(raw)
         origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points,
@@ -110,7 +113,17 @@ def tiles(args, work):
             xyz, colors, cls, valid = get_tile(spool, key, args.tile_size, args.overlap, args.voxel, args.max_points)
             labels = laser_classes(cls) if args.segmentation != 'none' else np.zeros_like(cls)
             links = np.empty((0, 2), np.int32)
-            if street or args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
+            extra = {}
+            if city:
+                from city_ai import classify, road_mask
+                labels, links = classify(xyz, cls)
+                extra['road'] = road_mask(xyz, cls, colors, valid, labels == 1)
+                owned = np.all(tile_indices(xyz, args.tile_size) == key, axis=1)
+                inferred += int(np.count_nonzero(owned & (cls <= 1) & (labels != 0)))
+                repaired += int(np.count_nonzero(owned & np.isin(cls, [3, 4, 5]) & (labels == 2)))
+                linked += int(np.count_nonzero(owned[np.unique(links[:, 0])]))
+                roads += int(np.count_nonzero(owned & extra['road']))
+            elif street or args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
                 prior = labels
                 labels, links = classify_drone(xyz, labels, repair=args.segmentation == 'LAS + facade repair',
                                                street=street)
@@ -127,7 +140,7 @@ def tiles(args, work):
             amounts = np.bincount(labels, minlength=5)
             counts.update(dict(zip(('Other', 'Terrain', 'Buildings', 'Vegetation', 'Props'), map(int, amounts))))
             np.savez(tile_path(work, key), xyz=xyz, colors=colors, labels=labels, valid=valid,
-                     facade_links=links)
+                     facade_links=links, **extra)
             progress(i, len(selected), f'Tile {key} · {len(xyz):,} samples')
     info = dict(origin_lidar_xyz=origin.tolist(), crs=crs, units='metres', obj_axes='Z-up',
                 glb_axes='Y-up', glb_from_local_xyz=['x', 'z', '-y'], input_points=count,
@@ -144,6 +157,12 @@ def tiles(args, work):
     summary = (f'{len(selected):,} / {len(keys):,} tiles selected\n'
                f'{sum(counts.values()):,} samples incl. overlap\n' +
                '\n'.join(f'{k}: {v:,}' for k, v in counts.items() if v))
+    if city:
+        from city_ai import MODEL, LAYERS
+        info.update(classifier=MODEL, layer_counts=dict(zip(LAYERS, counts.values())), road_samples=roads)
+        summary = (f'{MODEL}\n{len(selected)} / {len(keys)} tiles · including overlap\n' +
+                   ' · '.join(f'{k} {v:,}' for k, v in info['layer_counts'].items()) +
+                   f'\n{roads:,} road samples · {repaired:,} vegetation labels reassigned to structures')
     if street:
         summary += '\nStreet LiDAR · vertical surfaces can form buildings without roofs'
     if inferred:
@@ -417,7 +436,8 @@ def bake(args, work):
                 size = max(256, resolution // (2 ** level))
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,
                                             size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4),
-                                            rasterizer=atlas, facade=facade, windows=asset.get('window_layout'))
+                                            rasterizer=atlas, facade=facade, windows=asset.get('window_layout'),
+                                            neutral_uv=asset.get('neutral_uv'))
                 target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
                 if i == 1 and level == 0:
@@ -462,6 +482,8 @@ def export(args, work):
     save()
     try:
         _copy_poses(info, args.bake_folder, out)
+        if 'class_map' in info:
+            shutil.copyfile(Path(args.mesh_folder)/'preview.png', out/info['class_map'])
         budget = getattr(args, 'blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         with (tempfile.TemporaryDirectory(dir=out) as tmp,
               SceneExporter(out, Path(tmp), args.mode, blender_texture_budget_mib=budget) as writer):
@@ -492,7 +514,11 @@ def export(args, work):
 
 def run_stage(stage, work, params):
     args = SimpleNamespace(**params)
-    fn = {'scan': scan, 'images': images, 'tiles': tiles, 'mesh': mesh, 'bake': bake, 'export': export}[stage]
+    if stage in ('objects', 'models', 'verify'):
+        from city_pipeline import split, reconstruct, verify
+        fn = {'objects': split, 'models': reconstruct, 'verify': verify}[stage]
+    else:
+        fn = {'scan': scan, 'images': images, 'tiles': tiles, 'mesh': mesh, 'bake': bake, 'export': export}[stage]
     summary, info = fn(args, work)
     if info.get('warnings'):
         summary += f'\n{len(info["warnings"])} warning(s) · {info["warnings"][-1]}'

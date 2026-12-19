@@ -1,0 +1,1021 @@
+{
+  "last_node_id": 19,
+  "last_link_id": 20,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LASerCityInputs",
+      "title": "00   City project    /    Aerial LAS + LAZ",
+      "pos": [
+        30,
+        65
+      ],
+      "size": [
+        410,
+        785
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "city_source",
+          "type": "LASER_CITY_SOURCE_OPTIONS",
+          "slot_index": 0,
+          "links": [
+            1
+          ]
+        },
+        {
+          "name": "tiles",
+          "type": "LASER_TILES_OPTIONS",
+          "slot_index": 1,
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "instances",
+          "type": "LASER_INSTANCES_OPTIONS",
+          "slot_index": 2,
+          "links": [
+            7
+          ]
+        },
+        {
+          "name": "models",
+          "type": "LASER_MODELS_OPTIONS",
+          "slot_index": 3,
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "quality",
+          "type": "LASER_QUALITY_OPTIONS",
+          "slot_index": 4,
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "textures",
+          "type": "LASER_TEXTURES_OPTIONS",
+          "slot_index": 5,
+          "links": [
+            16
+          ]
+        },
+        {
+          "name": "export",
+          "type": "LASER_EXPORT_OPTIONS",
+          "slot_index": 6,
+          "links": [
+            19
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityInputs"
+      },
+      "widgets_values": [
+        "C:/Scans/site.las",
+        "",
+        "",
+        "",
+        "scene-blend",
+        "LASer_City",
+        0,
+        0.7,
+        55,
+        0.48,
+        0.075,
+        180000,
+        0.65,
+        "4096",
+        true,
+        3072,
+        30,
+        2,
+        400000,
+        "Auto (CUDA / CPU)",
+        ""
+      ],
+      "color": "#174843",
+      "bgcolor": "#12332f"
+    },
+    {
+      "id": 2,
+      "type": "LASerCityRead",
+      "title": "01   Read scan and imagery",
+      "pos": [
+        585,
+        65
+      ],
+      "size": [
+        336,
+        115
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "settings",
+          "type": "LASER_CITY_SOURCE_OPTIONS",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "scan",
+          "type": "LASER_SCAN",
+          "slot_index": 0,
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityRead"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#28516a",
+      "bgcolor": "#1a3549"
+    },
+    {
+      "id": 9,
+      "type": "PreviewAny",
+      "title": "Scan bounds and local worker",
+      "pos": [
+        990,
+        65
+      ],
+      "size": [
+        460,
+        238
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#28516a",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 3,
+      "type": "LASerCityClasses",
+      "title": "02   Classify neighborhoods",
+      "pos": [
+        743,
+        365
+      ],
+      "size": [
+        336,
+        288
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "scan",
+          "type": "LASER_SCAN",
+          "link": 3
+        },
+        {
+          "name": "settings",
+          "type": "LASER_TILES_OPTIONS",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tiles",
+          "type": "LASER_TILES",
+          "slot_index": 0,
+          "links": [
+            6
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityClasses"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#225457",
+      "bgcolor": "#16383d"
+    },
+    {
+      "id": 10,
+      "type": "PreviewAny",
+      "title": "Point classes before separation",
+      "pos": [
+        1148,
+        365
+      ],
+      "size": [
+        460,
+        182
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#225457",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 4,
+      "type": "LASerCityInstances",
+      "title": "03   Separate and identify objects",
+      "pos": [
+        901,
+        710
+      ],
+      "size": [
+        336,
+        288
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "tiles",
+          "type": "LASER_TILES",
+          "link": 6
+        },
+        {
+          "name": "settings",
+          "type": "LASER_INSTANCES_OPTIONS",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "instances",
+          "type": "LASER_INSTANCES",
+          "slot_index": 0,
+          "links": [
+            9
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            8
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityInstances"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#225457",
+      "bgcolor": "#16383d"
+    },
+    {
+      "id": 11,
+      "type": "PreviewAny",
+      "title": "Instance classes and exclusions",
+      "pos": [
+        1306,
+        710
+      ],
+      "size": [
+        460,
+        168
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#225457",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 5,
+      "type": "LASerCityModels",
+      "title": "04   Reconstruct each object",
+      "pos": [
+        1059,
+        1060
+      ],
+      "size": [
+        336,
+        115
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "instances",
+          "type": "LASER_INSTANCES",
+          "link": 9
+        },
+        {
+          "name": "settings",
+          "type": "LASER_MODELS_OPTIONS",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "candidates",
+          "type": "LASER_CANDIDATES",
+          "slot_index": 0,
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityModels"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#644576",
+      "bgcolor": "#382e4e"
+    },
+    {
+      "id": 12,
+      "type": "PreviewAny",
+      "title": "Neural surface fits and detail",
+      "pos": [
+        1464,
+        1060
+      ],
+      "size": [
+        460,
+        155
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#644576",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 6,
+      "type": "LASerCityVerify",
+      "title": "05   Check solids and ground contact",
+      "pos": [
+        1217,
+        1280
+      ],
+      "size": [
+        336,
+        288
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "candidates",
+          "type": "LASER_CANDIDATES",
+          "link": 12
+        },
+        {
+          "name": "settings",
+          "type": "LASER_QUALITY_OPTIONS",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "meshes",
+          "type": "LASER_MESHES",
+          "slot_index": 0,
+          "links": [
+            15
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            14
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerCityVerify"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#795626",
+      "bgcolor": "#483720"
+    },
+    {
+      "id": 13,
+      "type": "PreviewAny",
+      "title": "Accepted models and rejection reasons",
+      "pos": [
+        1622,
+        1280
+      ],
+      "size": [
+        460,
+        210
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#795626",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 7,
+      "type": "LASerTexture",
+      "title": "06   Bake approved models",
+      "pos": [
+        1375,
+        1630
+      ],
+      "size": [
+        336,
+        288
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "meshes",
+          "type": "LASER_MESHES",
+          "link": 15
+        },
+        {
+          "name": "settings",
+          "type": "LASER_TEXTURES_OPTIONS",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "textured_scene",
+          "type": "LASER_TEXTURES",
+          "slot_index": 0,
+          "links": [
+            18
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": [
+            17
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerTexture"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#3e5878",
+      "bgcolor": "#24374c"
+    },
+    {
+      "id": 14,
+      "type": "PreviewAny",
+      "title": "Texture sources and coverage",
+      "pos": [
+        1780,
+        1630
+      ],
+      "size": [
+        460,
+        210
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 17
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#3e5878",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 8,
+      "type": "LASerSave",
+      "title": "07   Assemble scene",
+      "pos": [
+        1533,
+        1960
+      ],
+      "size": [
+        336,
+        148
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "textured_scene",
+          "type": "LASER_TEXTURES",
+          "link": 18
+        },
+        {
+          "name": "settings",
+          "type": "LASER_EXPORT_OPTIONS",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "name": "manifest_path",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        },
+        {
+          "name": "output_directory",
+          "type": "STRING",
+          "slot_index": 1,
+          "links": null
+        },
+        {
+          "name": "scene_path",
+          "type": "STRING",
+          "slot_index": 2,
+          "links": null
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "slot_index": 3,
+          "links": [
+            20
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LASerSave"
+      },
+      "widgets_values": [
+        0
+      ],
+      "color": "#28604a",
+      "bgcolor": "#1d4131"
+    },
+    {
+      "id": 15,
+      "type": "PreviewAny",
+      "title": "Scene location and warnings",
+      "pos": [
+        1938,
+        1960
+      ],
+      "size": [
+        460,
+        180
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "slot_index": 0,
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "color": "#28604a",
+      "bgcolor": "#202830"
+    },
+    {
+      "id": 16,
+      "type": "Note",
+      "title": "Start here",
+      "pos": [
+        30,
+        935
+      ],
+      "size": [
+        410,
+        196
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Select a LAS or LAZ file with nearby ground. Leave imagery blank if unavailable. Start with a small area and 1024 px textures.\n\nUse the full crop before judging buildings. Preview tiles can cut them at the edge. For a car recording, load laser_scene.json."
+      ],
+      "color": "#354152",
+      "bgcolor": "#1d2834"
+    },
+    {
+      "id": 17,
+      "type": "Note",
+      "title": "02   Point preview",
+      "pos": [
+        1580,
+        365
+      ],
+      "size": [
+        385,
+        175
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Orange   Building candidates\nGreen     Vegetation\nTeal        Ground and roads\nPurple    Street object candidates\nGray       Excluded\n\n03 checks whole shapes and splits instances."
+      ],
+      "color": "#354152",
+      "bgcolor": "#1d2834"
+    },
+    {
+      "id": 18,
+      "type": "Note",
+      "title": "05   Admission rules",
+      "pos": [
+        550,
+        1280
+      ],
+      "size": [
+        435,
+        210
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Only connected, closed objects with scan support and contact with approved terrain reach the final scene. Terrain and roads are open surfaces.\n\nCheck the reasons here before lowering a threshold. The manifest lists exclusions."
+      ],
+      "color": "#354152",
+      "bgcolor": "#1d2834"
+    },
+    {
+      "id": 19,
+      "type": "Note",
+      "title": "Inspect a stage",
+      "pos": [
+        1830,
+        65
+      ],
+      "size": [
+        380,
+        190
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Run a report branch to inspect one stage. Increase its revision to recompute downstream results. Texture changes reuse the approved models.\n\nRBF surfaces fit the available scan. Missing sides and bases are estimates."
+      ],
+      "color": "#354152",
+      "bgcolor": "#1d2834"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "LASER_CITY_SOURCE_OPTIONS"
+    ],
+    [
+      2,
+      2,
+      1,
+      9,
+      0,
+      "STRING"
+    ],
+    [
+      3,
+      2,
+      0,
+      3,
+      0,
+      "LASER_SCAN"
+    ],
+    [
+      4,
+      1,
+      1,
+      3,
+      1,
+      "LASER_TILES_OPTIONS"
+    ],
+    [
+      5,
+      3,
+      1,
+      10,
+      0,
+      "STRING"
+    ],
+    [
+      6,
+      3,
+      0,
+      4,
+      0,
+      "LASER_TILES"
+    ],
+    [
+      7,
+      1,
+      2,
+      4,
+      1,
+      "LASER_INSTANCES_OPTIONS"
+    ],
+    [
+      8,
+      4,
+      1,
+      11,
+      0,
+      "STRING"
+    ],
+    [
+      9,
+      4,
+      0,
+      5,
+      0,
+      "LASER_INSTANCES"
+    ],
+    [
+      10,
+      1,
+      3,
+      5,
+      1,
+      "LASER_MODELS_OPTIONS"
+    ],
+    [
+      11,
+      5,
+      1,
+      12,
+      0,
+      "STRING"
+    ],
+    [
+      12,
+      5,
+      0,
+      6,
+      0,
+      "LASER_CANDIDATES"
+    ],
+    [
+      13,
+      1,
+      4,
+      6,
+      1,
+      "LASER_QUALITY_OPTIONS"
+    ],
+    [
+      14,
+      6,
+      1,
+      13,
+      0,
+      "STRING"
+    ],
+    [
+      15,
+      6,
+      0,
+      7,
+      0,
+      "LASER_MESHES"
+    ],
+    [
+      16,
+      1,
+      5,
+      7,
+      1,
+      "LASER_TEXTURES_OPTIONS"
+    ],
+    [
+      17,
+      7,
+      1,
+      14,
+      0,
+      "STRING"
+    ],
+    [
+      18,
+      7,
+      0,
+      8,
+      0,
+      "LASER_TEXTURES"
+    ],
+    [
+      19,
+      1,
+      6,
+      8,
+      1,
+      "LASER_EXPORT_OPTIONS"
+    ],
+    [
+      20,
+      8,
+      3,
+      15,
+      0,
+      "STRING"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.56,
+      "offset": [
+        30,
+        60
+      ]
+    }
+  },
+  "version": 0.4
+}

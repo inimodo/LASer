@@ -4,6 +4,7 @@ import json, uuid
 from .bridge import ROOT, OUTPUT_MODES, _compact_worker_mode, interpreter, run_logged, wslpath
 from .workflow_nodes import STAGES
 from .project_nodes import PROJECT_NODES
+from .city_nodes import CITY_NODES
 
 
 class CampusRebuild:
@@ -113,6 +114,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 }
 
 
-for cls in STAGES + PROJECT_NODES:
+for cls in STAGES + PROJECT_NODES + CITY_NODES:
     NODE_CLASS_MAPPINGS[cls.__name__] = cls
     NODE_DISPLAY_NAME_MAPPINGS[cls.__name__] = cls.TITLE

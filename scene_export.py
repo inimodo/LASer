@@ -179,6 +179,11 @@ class SceneExporter:
             np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv)
             record = dict(name=name, geometry=geometry)
             if metadata:
+                if metadata.get('checked'):
+                    record['semantic_class'] = metadata['class']
+                    for field in ('confidence', 'surface_units', 'scan_support', 'closed_solid', 'ground_contact'):
+                        if field in metadata:
+                            record[field] = metadata[field]
                 for field in ('reconstruction', 'facade_coverage', 'facade_samples',
                               'roof_sections', 'roof_gap_fill_m2', 'facade_refinement', 'neural_wall_samples', 'inferred_windows'):
                     if field in metadata:

@@ -15,18 +15,18 @@ Build an easy-to-install, local AI-assisted LiDAR reconstruction pipeline that t
 
 1. Stream, clean and tile point clouds without loading the complete dataset into memory.
 2. Preserve coordinate reference system, physical scale and relative asset placement.
-3. Segment terrain, buildings, vegetation and props using LAS classifications and optional local AI (RandLA-Net or equivalent).
-4. Reconstruct geometry with NVIDIA NKSR; use class-specific reconstruction where beneficial. Provide a clearly labeled conventional fallback for troubleshooting.
-5. Improve architecture with planar/low-poly reconstruction where appropriate; avoid unnecessary triangles and unsupported surfaces.
+3. Use local AI to classify aerial LAS/LAZ neighborhoods and individual instances, rechecking LAS labels. Separate buildings, vegetation, vehicles, street furniture, terrain and roads. Omit unknowns.
+4. Fit local neural surfaces per object and retain measured architectural relief in dense meshes. Preserve mobile scans, Poisson and optional NVIDIA NKSR in the original graph.
+5. Verify connected closed solids, metric support and intersection with accepted ground before baking. Reject failed candidates. Allow open surfaces for terrain and streets.
 6. Project orthophotos onto suitable terrain and roof surfaces; use registered photographs or scan RGB for facades. Clearly mark untextured areas.
 7. Export UV-textured OBJ/GLB assets, separate manageable objects or tiles, optional LODs, and a scene manifest. Support vegetation instance placement.
 8. Provide a simple ComfyUI workflow, documented local setup, synthetic smoke test and automated regression tests.
 
 ## Priorities
 
-- **P0:** Reliable setup and reproducible first-tile reconstruction on the target GPU.
-- **P1:** Accurate CRS-aware texturing, segmentation, memory control, and engine-ready exports.
-- **P2:** Architectural refinement, seam improvements, camera registration, automated engine import and better vegetation handling.
+- **P0** · Reproducible aerial classification, detailed reconstruction and verified Blender assembly with one project input and inspectable checkpoints.
+- **P1** · Accurate CRS-aware texturing, segmentation, memory control, and engine-ready exports.
+- **P2** · Architectural refinement, seam improvements, camera registration, automated engine import and better vegetation handling.
 
 ## Acceptance criteria
 

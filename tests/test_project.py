@@ -17,6 +17,12 @@ from test_buildings import samples
 
 class TestProject(unittest.TestCase):
     def test_house_crosses_scan_and_image_boundaries(self):
+        self._cross_boundaries(city=False)
+
+    def test_city_uses_both_orthophotos_and_keeps_inferred_floor_neutral(self):
+        self._cross_boundaries(city=True)
+
+    def _cross_boundaries(self, city):
         import trimesh
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -37,7 +43,7 @@ class TestProject(unittest.TestCase):
                                    count=3, dtype='uint8', crs='EPSG:32633',
                                    transform=from_origin(400000+10*i, 5200015, .1, .1)) as ds:
                     ds.write(np.broadcast_to(np.array(color, np.uint8)[:, None, None], (3, 150, 100)))
-            out = build(scan, 'scene-glb', root, output=root/'scene', tile_size=10, texture_size=256)
+            out = build(scan, 'scene-glb', root, output=root/'scene', tile_size=10, texture_size=256, city=city)
             data = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
             self.assertTrue(all(tile['used'] for tile in data['orthophotos']))
             house, = [a for a in data['assets'] if a['class'] == 'building']

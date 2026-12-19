@@ -11,9 +11,48 @@
 .\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
 
+## City AI
+
+Use [laser_city.json](../workflows/laser_city.json) for **aerial LAS or LAZ**. The matching [API prompt](../workflows/laser_city_api.json) runs the same stages. Update all files, restart ComfyUI and load this graph explicitly. Existing prompts and drag and drop retain the earlier reconstruction path. The local classifiers and surface networks use NumPy and SciPy in the native worker. There are no additional weights, accounts, WSL or training downloads.
+
+Start with a small crop covering the whole building, adjoining street and ground on all sides. Use metre units with Z up. In **00**, set `scan_path` and keep `preview_tiles=0`. Use 1024 px for a quick texture check. With no imagery, models use LAS RGB where available and neutral gray elsewhere. Orthophotos provide color on suitable surfaces. They cannot reveal window depths on vertical walls.
+
+| Stage | What to check |
+|---|---|
+| **01 Read** | Check dimensions, worker version, Blender detection and any [orthophoto alignment](#ecw-and-geotiff-folders). |
+| **02 Classify** | A small multilayer perceptron (MLP) evaluates height, orientation, linearity and scatter at two neighborhood sizes. Roof and canopy evidence can override supplied classes. The point preview shows the first tile. The report counts samples including overlap. |
+| **03 Separate** | Join instances across tiles, split canopy peaks and roof islands, then score each complete group with a second MLP. Check the object map before spending time on reconstruction. Unknown groups, small scraps and low scores are excluded. |
+| **04 Fit** | Each solid gets its own radial basis function (RBF) networks. They learn elevations, depth, crown radius or cross sections from that instance. Wall depth also uses a local MLP. Ground and road segments share a height field per tile to meet at the same vertices. |
+| **05 Verify** | Compare the accepted map against **03**. Each solid must have one edge-connected surface, consistent winding, manifold edges and vertices, positive volume, nearby scan returns and an intersection with accepted terrain. Loose vertices, degenerate triangles, open shells and detached parts fail. Roads and terrain are connected upward-facing sheets. |
+| **06 Bake** | Only verified meshes reach this stage. Auto uses CUDA for supported atlas and color operations when available. Model training and reconstruction run on CPU. Check the report for the device actually used. |
+| **07 Assemble** | Open the path in the report. Blender groups individual objects by class and stores the class, score, support and contact surface on solids. The original origin and axes are in `manifest.json`. The top-down `classes.png` shows model locations with positive Y up. |
+
+Run the text output of an individual stage to stop there. Raise that node's `revision` to repeat it. Adjusting `min_scan_support` reuses the fitted candidates. Texture and export settings have separate checkpoints. The graph retains checkpoints under ComfyUI's temporary folder while in use. Allow disk space for tiled points, separated instances, candidate geometry, approved meshes and texture atlases.
+
+### Class decisions and limits
+
+The two classifiers train locally on seeded synthetic examples of outdoor geometry. They have no site-specific training. Scores measure model preference and can be confidently wrong. Solid classes are **building, tree, shrub, vehicle, street lamp, pole, sign and fence**. The surface layer includes **ground and road**. Road separation uses LAS class 11 or a long, neutral strip supported by scan RGB. Ambiguous pavement remains ground. Unrecognized classes have no generic mesh fallback.
+
+- **Missing model** · Check `rejected` and `warnings` in the manifest. `confidence` starts at 0.70 and `min_samples` at 55. Components below 30 points are counted in warnings. `min_scan_support` defaults to 0.65 of the cleaned returns near fitted vertices. This checks how well the mesh follows the scan. Hidden backs, floors, stems and unobserved walls can still be inferred. No accepted terrain means no solid can pass.
+- **Merged or cut objects** · Start at `object_spacing_m=0.48`. Reduce it for nearby objects or increase it to bridge gaps. Small previews can cut supports or roofs off at tile edges. A larger crop can help. Touching row houses and trees can still merge. Terrain seams, overlaps and self-intersections may need inspection.
+- **Building detail** · Start at `voxel_m=0.075` and 180,000 triangles per model. For dense side scans try 0.05 and 300,000 on one building first. The budget caps geometry, including the floor. Check `facade_samples`, `facade_coverage`, `surface_spacing_m` and `triangles` in the manifest. A LAS contains points with no original polygon count. More triangles cannot recover surfaces the scanner missed. This workflow adds no illustrative windows.
+- **Model choice** · The RBF networks learn coarse shape and finer residuals from metric measurements. Image diffusion can invent features. CityGaussian typically uses multiple calibrated views and produces a splat representation. Neither is used in this scan-to-mesh workflow.
+
+### Try a synthetic street
+
+Run in PowerShell from the repository folder. The sample includes a facade labeled as vegetation, two rows of recessed windows, street furniture, two trees and a detached airborne cluster. Expect nine closed objects, one road and two terrain pieces. Add `--unlabeled` to the generator with a different filename to test a scan without class hints.
+
+```powershell
+$python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
+& $python .\make_city_demo.py "$env:TEMP\LASer-street.las"
+.\run_windows.cmd --city "$env:TEMP\LASer-street.las" scene-blend
+```
+
+For a real scan use `.\run_windows.cmd --city "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`. Omit the final path without images. Use [the original workflow](../workflows/laser_scene.json) for mobile scans, optional illustrative windows, Poisson or NKSR.
+
 ## Car scans
 
-Rerun **setup_windows.cmd** after updating, restart ComfyUI and load the [main graph](../workflows/laser_scene.json). The private worker reads indexed **ROS1 bag v2.0** files directly on Windows, including BZ2 and LZ4 compression. No ROS installation or imagery is required.
+Rerun **setup_windows.cmd** after updating, restart ComfyUI and load the [street graph](../workflows/laser_scene.json). The private worker reads indexed **ROS1 bag v2.0** files directly on Windows, including BZ2 and LZ4 compression. No ROS installation or imagery is required.
 
 1. In **00**, select a single `.bag` in `scan_path`. Leave `orthophotos`, `registered_photo_manifest`, `lidar_crs_override` and `bag_target_frame` blank. Start with `bag_frame_limit=30`, `preview_tiles=0` and 1024 px textures. The frame limit bounds the drive before tiling. Use `0` to read all messages on the selected topic.
 2. Run the **Scan, frames & optional imagery** report branch. **02** selects a unique `sensor_msgs/PointCloud2` topic with metric XYZ, or an Ouster packet stream when there are no clouds. If there are several, set `bag_topic` to a listed name. To prefer Ouster over an existing cloud, enter the LiDAR packet topic explicitly. Other raw formats need conversion to PointCloud2. ROS2 SQLite and MCAP recordings need conversion.
@@ -98,6 +137,8 @@ For standalone conversion the third launcher argument is the orthophoto path. Th
 ```
 
 ## Run and debug the ComfyUI workflow
+
+The following six stages apply to the original graph. For aerial reconstruction see [City AI](#city-ai).
 
 Update the entire LASer folder, run `setup_windows.cmd` and restart ComfyUI. Load a fresh [laser_scene.json](../workflows/laser_scene.json). Existing saved graphs keep their original nodes and settings. If any nodes are missing, check that `project_nodes.py` and `workflow_nodes.py` sit next to `__init__.py` and inspect the startup log. Reports use the built-in **Preview as Text**. The API graph was tested on ComfyUI 0.49.0.
 
