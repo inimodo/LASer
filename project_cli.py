@@ -8,7 +8,7 @@ from scene_export import MODES
 from stage_worker import run_stage
 
 
-def build(scan, mode, orthophotos='', lidar_crs='', *, output=None, tile_size=30, texture_size=2048):
+def build(scan, mode, orthophotos='', lidar_crs='', *, output=None, tile_size=30, texture_size=4096):
     out = Path(output) if output else Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}'
     with tempfile.TemporaryDirectory(prefix='laser-') as tmp:
         def execute(stage, **params):

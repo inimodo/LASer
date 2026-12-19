@@ -15,7 +15,7 @@
       "building_mode": "Scan-guided walls",
       "object_spacing_m": 0.6,
       "vegetation": "mesh",
-      "texture_size": "2048",
+      "texture_size": "4096",
       "adaptive_textures": true,
       "triangle_budget": 40000,
       "generate_lods": false,

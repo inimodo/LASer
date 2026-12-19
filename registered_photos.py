@@ -4,7 +4,7 @@ Manifest cameras contain absolute LiDAR-world-to-camera matrices and intrinsics.
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from scipy.ndimage import minimum_filter
+from scipy.ndimage import map_coordinates, minimum_filter
 from campus_core import project, load_json
 
 
@@ -17,15 +17,16 @@ class PhotoProjector:
             if np.asarray(c['world_to_camera']).shape != (4,4) or len(c['intrinsics']) != 4:
                 raise ValueError('Malformed photo camera matrix or intrinsics')
 
-    def colors(self, points, support, origin, initial):
+    def colors(self, points, support, origin, initial, *, center=None):
         """Project onto calibrated photos, approximating visibility with LiDAR z-buffer.
         points/support: centered coordinates. initial: float RGB fallback.
         Returns RGB, mask. Nearest visible camera wins, subject to point visibility.
         """
         n=len(points); result=initial.copy(); best=np.zeros(n); covered=np.zeros(n,bool)
         world=points.astype(np.float64)+origin; base=support.astype(np.float64)+origin
-        # Cull using tile center distance (cheap) then process candidates one at a time.
-        center=world.mean(0)
+        # Use the same world-space camera shortlist for all strips of an atlas.
+        if center is None:
+            center = world.mean(0)
         def camera_dist(c):
             mat=np.asarray(c['world_to_camera'],float)
             return np.linalg.norm(np.linalg.solve(mat[:3,:3],-mat[:3,3])-center)
@@ -59,6 +60,10 @@ class PhotoProjector:
             if not len(ids): continue
             border=np.minimum.reduce([u[ids],v[ids],w-1-u[ids],h-1-v[ids]])
             best[ids]=np.clip(border/(.08*min(w,h)),0,1)/np.maximum(z[ids],.1)**2
-            result[ids]=photo[np.rint(v[ids]).astype(int),np.rint(u[ids]).astype(int)]/255.0
+            # Sample calibrated pixel centers continuously on dense wall maps.
+            coords = np.array([v[ids], u[ids]])
+            for channel in range(3):
+                result[ids, channel] = map_coordinates(photo[:, :, channel], coords,
+                                                        order=1, output=np.float32)/255
             covered[ids]=True
         return result,covered

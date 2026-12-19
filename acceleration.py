@@ -36,11 +36,11 @@ class TextureRasterizer:
             return 'CPU'
         return f'CUDA · {self.device.name}' if self.device.is_cuda else 'CPU (Warp)'
 
-    def __call__(self, vertices, faces, uv, size):
+    def __call__(self, vertices, faces, uv, size, *, row_start=0, rows=None):
         if self.device is not None:
             try:
                 from cuda_atlas import rasterize
-                return rasterize(vertices, faces, uv, size, self.device)
+                return rasterize(vertices, faces, uv, size, self.device, row_start=row_start, rows=rows)
             except Exception as exc:
                 self._unavailable(exc)
-        return raster_surface(vertices, faces, uv, size, return_normals=True)
+        return raster_surface(vertices, faces, uv, size, return_normals=True, row_start=row_start, rows=rows)

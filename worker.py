@@ -4,7 +4,7 @@ Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR r
 from pathlib import Path
 import argparse, json, os, platform, tempfile, gc, uuid
 import numpy as np
-from campus_core import cpu_threads, tile_indices, spatial_sample, laser_classes, raster_surface
+from campus_core import cpu_threads, tile_indices, spatial_sample, laser_classes
 from scene_export import MODES, SceneExporter
 from geometry_session import geometry_session
 
@@ -108,50 +108,78 @@ def clusters(points, cell_size=1.0, minimum=100):
     if small: yield np.concatenate(small)
 
 
-def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector, photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None):
+# Keep position, normal, projection and nearest-neighbour buffers independent
+# of atlas resolution. All bands use the same UV grid and color sources.
+ATLAS_BAND_PIXELS = 2 * 1024**2
+
+
+def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
+                 photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None):
     from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
-    verts, tri, uv = geometry
+    from acceleration import TextureRasterizer
+
     if rasterizer is None:
-        positions, valid, normals = raster_surface(verts, tri, uv, texture_size, return_normals=True)
-    else:
-        positions, valid, normals = rasterizer(verts, tri, uv, texture_size)
-    if not valid.any():
-        raise RuntimeError('Texture atlas rasterization yielded no valid texels')
-    flat, normals = positions[valid], normals[valid]
-    del positions
-    colors = np.full((len(flat), 3), .55, np.float32)
-    colored = np.zeros(len(flat), bool)
-    photo_coverage = ortho_coverage = 0.
-    if support_valid.any():
-        available = support_valid.astype(bool)
+        rasterizer = TextureRasterizer('CPU')
+    valid = np.zeros((texture_size, texture_size), bool)
+    img = np.zeros((*valid.shape, 3), np.uint8)
+    available = support_valid.astype(bool)
+    sources = []
+    # A roof-only flight has no evidence for wall color. Limit facade transfer
+    # to nearby measured vertical returns rather than smearing roof RGB down.
+    if available.any():
+        sources.append((False, cKDTree(support[available]), support_rgb[available], np.inf))
+        if facade is not None and (available & facade).any():
+            wall = available & facade
+            sources.append((True, cKDTree(support[wall]), support_rgb[wall], .75))
+
+    # Camera selection must stay fixed across bands of the same object.
+    if projector is not None:
+        center = geometry[0].mean(axis=0, dtype=np.float64) + origin
+    photo_hits = ortho_hits = neutral = 0
+    stride = max(1, ATLAS_BAND_PIXELS // texture_size)
+    for start in range(0, texture_size, stride):
+        band = slice(start, min(start+stride, texture_size))
+        positions, mask, normals = rasterizer(*geometry, texture_size, row_start=start, rows=band.stop-start)
+        if not mask.any():
+            continue
+        valid[band] = mask
+        flat, normals = positions[mask], normals[mask]
+        del positions
+        colors = np.full((len(flat), 3), .55, np.float32)
+        colored = np.zeros(len(flat), bool)
         walls = np.zeros(len(flat), bool) if facade is None else abs(normals[:, 2]) <= .65
-        # A roof-only flight has no evidence for wall color. Limit facade transfer
-        # to nearby measured vertical returns rather than smearing roof RGB down.
-        for samples, targets, distance in ((available, ~walls, np.inf),
-                                           (available & facade if facade is not None else None, walls, .75)):
-            if not targets.any() or not samples.any():
+        for is_wall, tree, rgb, distance in sources:
+            targets = np.flatnonzero(walls == is_wall)
+            if not len(targets):
                 continue
-            tree = cKDTree(support[samples])
             d, idx = tree.query(flat[targets], workers=cpu_threads(), distance_upper_bound=distance)
             hit = np.isfinite(d)
-            selected = np.flatnonzero(targets)[hit]
-            colors[selected] = support_rgb[samples][idx[hit]]
+            selected = targets[hit]
+            colors[selected] = rgb[idx[hit]]
             colored[selected] = True
-    if ortho is not None:
-        colors, covered = ortho.colors(flat, normals, photo_support, origin, colors, ortho_tolerance)
-        colored |= covered
-        ortho_coverage = float(covered.mean())
-    if projector is not None:
-        colors, covered = projector.colors(flat, photo_support, origin, colors)
-        colored |= covered
-        photo_coverage = float(covered.mean())
-    img=np.zeros((texture_size,texture_size,3),np.uint8); img[valid]=(np.clip(colors,0,1)*255+.5).astype(np.uint8)
-    # Pad the gutters using nearest valid texel to avoid black seams at mip levels.
-    _,indices=distance_transform_edt(~valid,return_indices=True)
-    img=img[tuple(indices)]
-    return Image.fromarray(img), {'triangles':int(len(tri)),'vertices':int(len(verts)),'photo_coverage':photo_coverage,'orthophoto_coverage':ortho_coverage,'texture_size':texture_size, 'neutral_coverage': float(1-colored.mean())}
+        if ortho is not None:
+            colors, covered = ortho.colors(flat, normals, photo_support, origin, colors, ortho_tolerance)
+            colored |= covered
+            ortho_hits += np.count_nonzero(covered)
+        if projector is not None:
+            colors, covered = projector.colors(flat, photo_support, origin, colors, center=center)
+            colored |= covered
+            photo_hits += np.count_nonzero(covered)
+        neutral += len(flat)-np.count_nonzero(colored)
+        img[band][mask] = (np.clip(colors, 0, 1)*255+.5).astype(np.uint8)
+
+    total = np.count_nonzero(valid)
+    if not total:
+        raise RuntimeError('Texture atlas rasterization yielded no valid texels')
+    # Pad the gutters globally so a band boundary cannot become a seam.
+    if total < valid.size:
+        indices = distance_transform_edt(~valid, return_distances=False, return_indices=True)
+        img = img[tuple(indices)]
+    return Image.fromarray(img), dict(triangles=len(geometry[1]), vertices=len(geometry[0]),
+                                      photo_coverage=photo_hits/total, orthophoto_coverage=ortho_hits/total,
+                                      texture_size=texture_size, neutral_coverage=neutral/total)
 
 
 def atlas_export(exporter, base, geometry, *args, lod=False):

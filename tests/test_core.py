@@ -46,6 +46,19 @@ class TestCore(unittest.TestCase):
             pts=np.array([[0,0,5],[0,0,15]],float)
             col,valid=PhotoProjector(p/'c.json').colors(pts,pts,np.zeros(3),np.full((2,3),.5))
             self.assertTrue(valid[0]); self.assertFalse(valid[1]); np.testing.assert_array_equal(col[0],[1,0,0]); np.testing.assert_array_equal(col[1],[.5,.5,.5])
+    def test_registered_subpixel_color(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            im = np.zeros((10, 10, 3), np.uint8)
+            im[5:7, 5:7, 0] = 255
+            Image.fromarray(im).save(root/'image.png')
+            camera = dict(image='image.png', intrinsics=[1, 1, 4.5, 4.5], world_to_camera=np.eye(4).tolist())
+            (root/'c.json').write_text(json.dumps({'cameras': [camera]}))
+            pts = np.array([[0, 0, 1]], float)
+            colors, seen = PhotoProjector(root/'c.json').colors(pts, pts, np.zeros(3), np.zeros((1, 3)))
+            self.assertTrue(seen[0])
+            np.testing.assert_allclose(colors[0], [.25, 0, 0])
+
     def test_workflow_inputs(self):
         from comfy_loader import node
         from scene_export import MODES

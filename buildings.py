@@ -25,40 +25,141 @@ def _roof_samples(points, voxel, guided):
     return roof[keep] if keep.sum() >= 10 else None
 
 
-def _roof_triangles(roof, voxel):
-    # Reject long bridges across courtyards, concavities and detached fragments.
+def _roof_triangles(roof, voxel, *, guided, ground):
+    """Keep substantial roof wings and distinguish short dropouts from courtyards."""
     xy = roof[:, :2]
     try:
         delaunay = Delaunay(xy)
     except QhullError:
         return None
-    spacing = np.median(cKDTree(xy).query(xy, k=2, workers=cpu_threads())[0][:, 1])
+    samples = cKDTree(xy)
+    spacing = np.median(samples.query(xy, k=2, workers=cpu_threads())[0][:, 1])
     limit = min(3., max(.85, 3.5*spacing, 4*voxel))
     faces = delaunay.simplices
     tri = xy[faces]
     edges = np.linalg.norm(tri - np.roll(tri, 1, axis=1), axis=2)
     a, b = tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]
     twice_area = a[:, 0]*b[:, 1] - a[:, 1]*b[:, 0]
-    # The circumradius test also removes thin Delaunay fins along the boundary.
-    valid = (edges.max(axis=1) < limit) & (edges.prod(axis=1) < 2*limit*twice_area)
+    # The circumradius test removes thin Delaunay fins along the boundary.
+    diameter = edges.prod(axis=1)/np.maximum(twice_area, 1.e-12)
+    valid = (edges.max(axis=1) < limit) & (diameter < 2*limit)
     if valid.sum() < 4:
         return None
+
+    # A missing scan strip can cut through a long connected roof. Only restore
+    # compact, slope-compatible triangles bracketed by roof samples. Ground
+    # inside the gap is evidence of a courtyard, passage or actual setback.
+    filled = np.zeros(len(faces), bool)
+    if guided:
+        candidate = np.flatnonzero(~valid & (diameter <= 2.4))
+        if len(candidate):
+            z = roof[faces[candidate], 2]
+            slopes = abs(z-np.roll(z, 1, axis=1))
+            safe = (slopes < .22 + 1.15*edges[candidate]).all(axis=1)
+            if len(ground):
+                centers = tri[candidate].mean(axis=1)
+                d = cKDTree(ground[:, :2]).query(centers)[0]
+                safe &= d > .80*samples.query(centers)[0]
+            filled[candidate[safe]] = True
+            valid |= filled
+
     neighbors = delaunay.neighbors
     i, j = np.nonzero(valid[:, None] & (neighbors >= 0) & valid[neighbors])
     graph = coo_matrix((np.ones(len(i)), (i, neighbors[i, j])), shape=(len(faces), len(faces)))
     _, labels = connected_components(graph, directed=False)
     area = np.bincount(labels, weights=twice_area * valid / 2)
     main = area.argmax()
-    if area[main] < 2. or area[main] < .6 * area.sum():
+    # Do not let a larger wing erase a second well-sampled section. Reject
+    # scattered returns where no section has enough support to form a roof.
+    keep = np.zeros(len(area), bool)
+    keep[main] = True
+    if guided:
+        keep |= (area >= np.clip(.04*area[main], 2., 12.)) & (np.bincount(labels) >= 12)
+    if area[main] < 2. or area[keep].sum() < .6*area.sum():
         return None
-    return faces[valid & (labels == main)], float(area[main])
+    selected = valid & keep[labels]
+    stats = dict(roof_sections=int(keep.sum()),
+                 roof_gap_fill_m2=round(float(twice_area[filled & selected].sum()*.5), 3))
+    return faces[selected], float(area[keep].sum()), stats
 
 
-def _perimeter(faces):
+def _perimeter(faces, *, owners=False):
     # Delaunay emits CCW triangles. A directed boundary has its interior on the left.
     edges = np.concatenate((faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]))
     _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
-    return edges[first[counts == 1]]
+    boundary = first[counts == 1]
+    if owners:
+        return edges[boundary], boundary % len(faces)
+    return edges[boundary]
+
+
+def _split_junctions(roof, faces, boundary):
+    """Separate triangle fans that touch only at one corner.
+
+    A hole can touch another hole or the outer eave at a single return. Give
+    each fan its own vertex so every boundary can be followed independently.
+    """
+    junctions = np.flatnonzero(np.bincount(boundary[:, 0]) > 1)
+    if not len(junctions):
+        return roof, faces
+    rows, slots = np.nonzero(np.isin(faces, junctions))
+    incident = {}
+    for row, slot in zip(rows, slots):
+        incident.setdefault(faces[row, slot], []).append((row, slot))
+    copies = []
+    for vertex, around in incident.items():
+        # Rotate each CCW triangle to start at this vertex. The other two
+        # vertices form a directed chain from one open edge to the next.
+        chain = {faces[r, (s+1)%3]: (faces[r, (s+2)%3], r, s) for r, s in around}
+        starts = sorted(set(chain) - {entry[0] for entry in chain.values()})
+        for edge in starts[1:]:
+            new = len(roof)+len(copies)
+            copies.append(vertex)
+            while edge in chain:
+                edge, row, slot = chain.pop(edge)
+                faces[row, slot] = new
+    return np.vstack((roof, roof[copies])), faces
+
+
+def _refine_edges(roof, faces, sides, voxel, budget):
+    """Subdivide long eaves and their incident roof triangles, with no T-junctions."""
+    boundary, owners = _perimeter(faces, owners=True)
+    a, b = boundary.T
+    # Reserve subdivisions for measured walls. On a large building, spending
+    # the same budget on blind walls wastes rows needed for narrow ledges.
+    lengths = np.linalg.norm(roof[b, :2]-roof[a, :2], axis=1)
+    centers = (roof[b, :2]+roof[a, :2])*.5
+    near = cKDTree(sides[:, :2]).query(centers)[0] <= 1.8 + .5*lengths
+    step = max(.13, voxel*1.35, lengths[near].sum()/min(10000, max(512, budget//24)))
+    divisions = np.where(near, np.ceil(lengths/step), 1).astype(int)
+    split = np.flatnonzero(divisions > 1)
+    if not len(split):
+        return roof, faces
+    extra, added = [], []
+    # Only the small perimeter subset needs changes. A corner triangle may
+    # have two or three boundary edges, so fan from its centroid in that case.
+    cuts = {}
+    for e in split:
+        i, j = boundary[e]
+        n = divisions[e]
+        first = len(roof)+len(extra)
+        extra.extend(np.linspace(roof[i], roof[j], n, endpoint=False)[1:])
+        cuts.setdefault(owners[e], {})[i] = [i, *range(first, first+n-1), j]
+    retained = np.ones(len(faces), bool)
+    for row, paths in cuts.items():
+        retained[row] = False
+        tri = faces[row]
+        if len(paths) == 1:
+            path, = paths.values()
+            pivot = next(v for v in tri if v != path[0] and v != path[-1])
+            added.extend((i, j, pivot) for i, j in zip(path, path[1:]))
+        else:
+            pivot = len(roof)+len(extra)
+            extra.append(roof[tri].mean(axis=0))
+            for i, j in zip(tri, np.roll(tri, -1)):
+                path = paths.get(i, [i, j])
+                added.extend((u, v, pivot) for u, v in zip(path, path[1:]))
+    return np.vstack((roof, extra)), np.vstack((faces[retained], added))
 
 
 def _straighten(roof, faces, area, voxel):
@@ -120,19 +221,24 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     roof = _roof_samples(points, voxel, guided)
     if roof is None:
         return None
-    result = _roof_triangles(roof, voxel)
+    result = _roof_triangles(roof, voxel, guided=guided, ground=ground)
     if result is None:
         return None
-    faces, area = result
+    faces, area, roof_stats = result
     used, remapped = np.unique(faces.ravel(), return_inverse=True)
     roof, faces = roof[used], remapped.reshape(-1, 3)
-    regular = _straighten(roof, faces, area, voxel)
+    regular = _straighten(roof, faces, area, voxel) if roof_stats["roof_sections"] == 1 else None
     if regular is not None:
         roof, faces, area = regular
+    if guided and regular is None:
+        roof, faces = _split_junctions(roof, faces, _perimeter(faces))
+    sides = points[facade_mask(points, roof)] if guided else ()
+    if len(sides) >= 30 and len(ground) >= 6:
+        roof, faces = _refine_edges(roof, faces, sides, voxel, budget)
     boundary = _perimeter(faces)
     perimeter, ids = np.unique(boundary.ravel(), return_inverse=True)
     rim = roof[perimeter]
-    stats = dict(roof_area_m2=round(area, 2), inferred_walls=False, wall_base=None,
+    stats = dict(**roof_stats, roof_area_m2=round(area, 2), inferred_walls=False, wall_base=None,
                  footprint='fitted rectangle' if regular else 'sampled outline', roof_vertices=len(roof),
                  facade_samples=0, facade_coverage=0.)
     if len(ground) < 6:
@@ -152,7 +258,6 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     base_z = np.minimum(elevation - .08, rim[:, 2] - .05)
     edges = ids.reshape(-1, 2)
     if guided:
-        sides = points[facade_mask(points, roof)]
         rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget)
         stats.update(facade_samples=count, facade_coverage=round(coverage, 4))
     else:

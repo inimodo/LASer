@@ -131,6 +131,7 @@ def _objects(args, keys, build, work, tmp, info):
     from instances import KINDS, ObjectIndex
     log('Grouping objects across tile boundaries')
     index = ObjectIndex(keys, args, tmp)
+    info['joined_wings'] = index.joined_wings
     counts = Counter()
     for label, tiles, xyz, colors, valid, ground in index.objects(info):
         kind = KINDS[label]
@@ -224,6 +225,9 @@ def mesh(args, work):
                f'{len(info["tiles_without_mesh"])} tiles without meshes\n'
                f'{len(info["vegetation_instances"])} foliage placements\n'
                f'{sum(len(a["lods"]) for a in assets)} extra LODs')
+    if info.get('building_mode') == 'Scan-guided walls':
+        fill = sum(asset.get('roof_gap_fill_m2', 0.) for asset in assets)
+        summary += f'\nRoof wings joined: {info["joined_wings"]} · {fill:.1f} m² of short roof gaps inferred'
     if fitted:
         coverage = np.mean([a['facade_coverage'] for a in fitted])
         sparse = sum(a['facade_coverage'] < .10 for a in fitted)
@@ -242,6 +246,21 @@ def variants(asset):
 def geometry(folder, name):
     with np.load(Path(folder) / (name + '.npz'), allow_pickle=False) as data:
         return data['verts'], data['faces'], data['uv']
+
+
+def texture_resolution(asset, points, maximum, adaptive):
+    """Allocate extra pixels to buildings with multiple elevations and roof charts."""
+    if not adaptive:
+        return maximum
+    building = asset['class'] == 'building'
+    limit = maximum if building else min(2048, maximum)
+    if 'source_tiles' not in asset:
+        return limit
+    extent = float(np.ptp(points, axis=0).max())
+    density = 64
+    if building:
+        density = 256 if maximum >= 8192 else 128
+    return min(limit, 2 ** int(np.ceil(np.log2(max(256., density*extent)))))
 
 
 def bake(args, work):
@@ -290,12 +309,8 @@ def bake(args, work):
             else:
                 ix = np.load(Path(args.mesh_folder) / (asset['name'] + '.npy'), allow_pickle=False)
                 support = xyz[ix], colors[ix], valid[ix]
-            resolution = args.texture_size
-            if getattr(args, 'adaptive_textures', False) and 'source_tiles' in asset:
-                # A 10 cm/pixel source cannot add new detail to a 4K map on a small
-                # prop. Allow extra pixels for multiple surfaces, seams and padding.
-                extent = float(np.ptp(support[0], axis=0).max())
-                resolution = min(resolution, 2 ** int(np.ceil(np.log2(max(256., 64*extent)))))
+            resolution = texture_resolution(asset, support[0], args.texture_size,
+                                            getattr(args, 'adaptive_textures', False))
             for name, level, target in variants(asset):
                 size = max(256, resolution // (2 ** level))
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,

@@ -85,7 +85,7 @@
         "Scan-guided walls",
         0.6,
         "mesh",
-        "2048",
+        "4096",
         true,
         40000,
         false,

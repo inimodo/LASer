@@ -62,6 +62,80 @@ def _wall_columns(points):
     return nd.binary_dilation(aligned)[cells]
 
 
+def _facade_rows(points):
+    """Recognize repeated masonry at several depths without merging a nearby crown.
+
+    A single plane test fails at every pilaster, reveal and projecting cornice.
+    Look for neighbouring narrow columns that have sustained support through
+    several metres of height. Separate, thin horizontal bands can join them.
+    """
+    step = .16
+    cells, index = np.unique(np.floor(points[:, :2]/step).astype(np.int32),
+                             axis=0, return_inverse=True)
+    index = index.ravel()
+    bands = np.floor(points[:, 2]/.5).astype(np.int32)
+    occupied = np.unique(np.column_stack((index, bands)), axis=0)
+    count = np.bincount(occupied[:, 0], minlength=len(cells))
+    start = np.cumsum(count)-count
+    span = occupied[start+count-1, 1]-occupied[start, 1]+1
+    # Vote once per half-metre band, regardless of local point density.
+    tall = (count >= 7) & (count >= .65*span)
+    if tall.sum() < 3:
+        return np.zeros(len(points), bool)
+    # Dense foliage can also fill many height bands. Check the horizontal
+    # scatter of all returns in each 3x3 neighbourhood, at the finer scale
+    # needed to separate a pilaster from the wall behind it.
+    xy = (cells+.5)*step
+    x, y = (points[:, :2].astype(float)-xy[0]).T
+    dist, local = cKDTree(xy).query(xy, k=min(9, len(xy)))
+
+    def moment(values):
+        total = np.bincount(index, weights=values)
+        return np.where(dist <= 1.45*step, total[local], 0.).sum(axis=1)
+
+    n = moment(np.ones(len(index)))
+    u, v = moment(x)/n, moment(y)/n
+    xx, yy, cross = moment(x*x)/n-u*u, moment(y*y)/n-v*v, moment(x*y)/n-u*v
+    spread = np.hypot(xx-yy, 2*cross)
+    planar = ((xx+yy-spread) < 2*.045**2) & ((xx+yy+spread) > 2*.07**2)
+    core = xy[tall & planar]
+    if len(core) < 3:
+        return np.zeros(len(points), bool)
+    distance = cKDTree(core).query(core, k=3)[0]
+    stable = core[distance[:, -1] < .51]
+    if len(stable) < 3:
+        return np.zeros(len(points), bool)
+    near = cKDTree(stable).query(xy)[0]
+    attached = (near < .27) | ((near < .80) & planar & (n >= 8))
+    return attached[index]
+
+
+def _continuous_roof(roof, high, elevated):
+    """Recover a measured slope between roof patches beside a ridge or pediment."""
+    recovered = roof.copy()
+    for axis in (0, 1):
+        # Only bridge between two roof cells in the same row. The intermediate
+        # cells must all be elevated and follow the same measured grade.
+        values, mask = np.moveaxis(high, axis, 1), np.moveaxis(roof, axis, 1)
+        valid = np.moveaxis(elevated, axis, 1)
+        target = np.moveaxis(recovered, axis, 1)
+        for width in range(2, min(11, values.shape[1])):
+            left, right = values[:, :-width], values[:, width:]
+            possible = mask[:, :-width] & mask[:, width:]
+            possible &= ~mask[:, 1:1+left.shape[1]]
+            rows, cols = np.nonzero(possible)
+            if not len(rows):
+                continue
+            start, end = left[rows, cols], right[rows, cols]
+            steps = np.arange(1, width)
+            ix = rows[:, None], cols[:, None]+steps
+            expected = start[:, None]+(end-start)[:, None]*(steps/width)
+            fit = (valid[ix] & (abs(values[ix]-expected) < .40)).all(axis=1)
+            fit &= abs(start-end) < .65*width
+            target[rows[fit, None], cols[fit, None]+steps] = True
+    return recovered
+
+
 def drone_labels(xyz, labels):
     return classify_drone(xyz, labels)[0]
 
@@ -113,14 +187,14 @@ def classify_drone(xyz, labels, *, repair=False):
         # A lower crown beside a tall building is not part of its roof.
         local = _fill(np.where(large & elevated, high, np.nan))
         roofs &= abs(high-local) < 1.5
+        roofs = _continuous_roof(roofs, high, elevated)
     result[unknown & (height >= .35)] = 4
     result[unknown & (height >= .35) & elevated[cells]] = 3
     result[unknown & (height >= .35) & roofs[cells]] = 2
     # A row of balconies outside the footprint used to become a separate tree.
     # Anchor to the upper envelope of broad roofs, never to the low returns.
     anchors = np.flatnonzero((result == 2) & large[cells] & (xyz[:, 2] >= high[cells]-.25))
-    candidates = np.flatnonzero(eligible & ((result == 3) | (result == 4)
-                                            | ((result == 2) & ~roofs[cells])))
+    candidates = np.flatnonzero(eligible & (result >= 2))
     if not len(anchors) or len(candidates) < 9:
         return result, empty
     d, near = cKDTree(xyz[anchors, :2]).query(xyz[candidates, :2])
@@ -129,8 +203,17 @@ def classify_drone(xyz, labels, *, repair=False):
     candidates, support = candidates[close], support[close]
     if len(candidates) < 9:
         return result, empty
-    aligned = _wall_columns(xyz[candidates]) & (d[close] < 3.)
-    links = np.column_stack((candidates[aligned], support[aligned])).astype(np.int32)
+    # Include already-correct side returns when finding the local planes.
+    # Otherwise a single projecting strip has no context on either side.
+    side = xyz[candidates]
+    aligned = _wall_columns(side) | _facade_rows(side)
+    if aligned.any():
+        # Reconnect small scan gaps within an established band, including
+        # edge pixels of visible cornices and recessed window panels.
+        aligned |= cKDTree(side[aligned]).query(side, distance_upper_bound=.23)[0] < .23
+    needs_link = (result[candidates] != 2) | ~roofs[cells][candidates]
+    attach = aligned & (d[close] < 3.) & needs_link
+    links = np.column_stack((candidates[attach], support[attach])).astype(np.int32)
     result[links[:, 0]] = 2
     return result, links
 
@@ -200,12 +283,76 @@ def _components(xyz, labels, key, size, spacing, links):
             yield label, ids[group], np.unique(cells[group[border]], axis=0)
 
 
+def _roof_contacts(xyz, labels, membership, spacing):
+    """Report one-cell dropouts between similar-height roof sections.
+
+    Only keep the contact cells for the global pass. Overlap samples from an
+    adjacent tile are resolved to their owner after all tiles are indexed.
+    """
+    if not (labels == 2).any() or spacing > .8:
+        return
+    xy = np.floor(xyz[:, :2]/spacing).astype(np.int64)
+    lo = xy.min(axis=0)
+    xy -= lo
+    shape = xy.max(axis=0)+1
+    occupied = np.zeros(shape, bool)
+    occupied[tuple(xy[labels == 1].T)] = True
+    top = np.full(shape, -np.inf)
+    part = np.full(shape, -1, np.int32)
+    ids = np.flatnonzero(labels == 2)
+    cells = tuple(xy[ids].T)
+    np.maximum.at(top, cells, xyz[ids, 2])
+    highest = ids[xyz[ids, 2] == top[cells]]
+    np.maximum.at(part, tuple(xy[highest].T), membership[highest])
+    occupied |= np.isfinite(top)
+    for axis in (0, 1):
+        z, index, blocked = (np.moveaxis(grid, axis, 0) for grid in (top, part, occupied))
+        hit = (~blocked[1:-1] & np.isfinite(z[:-2]) & np.isfinite(z[2:])
+               & (index[:-2] != index[2:]))
+        for i, j in zip(*np.nonzero(hit)):
+            if abs(z[i, j]-z[i+2, j]) > .65:
+                continue
+            owners = []
+            for row in (i, i+2):
+                if index[row, j] >= 0:
+                    owners.append(int(index[row, j]))
+                else:
+                    x, y = (row, j) if axis == 0 else (j, row)
+                    owners.append((2, x+lo[0], y+lo[1]))
+            yield owners[0], owners[1], axis, i+lo[axis], j+lo[1-axis]
+
+
+def _paired_seams(contacts, boundary, find, spacing):
+    """A missing flight strip can separate two wings of the same courtyard.
+
+    Require two distinct joins on the same scan line. A single shared edge
+    between neighbouring houses is insufficient.
+    """
+    runs = defaultdict(set)
+    for a, b, axis, row, col in contacts:
+        if isinstance(a, tuple):
+            a = boundary.get(a)
+        if isinstance(b, tuple):
+            b = boundary.get(b)
+        if a is None or b is None:
+            continue
+        a, b = sorted((find(a), find(b)))
+        if a != b:
+            runs[a, b, axis, row].add(col)
+    for (a, b, _, _), columns in runs.items():
+        ordered = np.array(sorted(columns))
+        spans = np.split(ordered, np.flatnonzero(np.diff(ordered) > 1)+1)
+        broad = [span for span in spans if len(span)*spacing >= 1.5]
+        if len(broad) >= 2 and (broad[-1][0]-broad[0][-1]-1)*spacing >= 3.:
+            yield a, b
+
+
 class ObjectIndex:
     """Union adjacent components on tile edges. Keep per-point membership on disk."""
     def __init__(self, keys, args, folder):
         self.args = args
         self.folder = folder
-        parent, parts, boundary = [], [], {}
+        parent, parts, boundary, contacts = [], [], {}, []
 
         def find(i):
             while parent[i] != i:
@@ -231,9 +378,17 @@ class ObjectIndex:
                                 a, b = find(part), find(other)
                                 parent[max(a, b)] = min(a, b)
                     boundary[label, x, y] = part
+            if getattr(args, 'building_mode', 'Scan-guided walls') == 'Scan-guided walls':
+                contacts.extend(_roof_contacts(xyz, labels, membership, args.object_spacing))
             if (membership >= 0).any():
                 np.save(self._file(key), membership)
 
+        self.joined_wings = 0
+        for a, b in _paired_seams(contacts, boundary, find, args.object_spacing):
+            a, b = find(a), find(b)
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+                self.joined_wings += 1
         self.groups = defaultdict(lambda: defaultdict(list))
         self.counts = defaultdict(int)
         for i, (label, key, count) in enumerate(parts):

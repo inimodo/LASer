@@ -97,25 +97,33 @@ def obj_geometry(f, verts, faces, uv=None, offset=0):
         np.savetxt(f, np.asarray(faces,dtype=np.int64)+1+offset, fmt='f %d %d %d')
 
 
-def raster_surface(vertices, faces, uvs, size, return_normals=False):
+def raster_surface(vertices, faces, uvs, size, return_normals=False, *, row_start=0, rows=None):
     """Rasterize UV charts into world positions; image y goes down, UV v goes up."""
     coords = np.asarray(uvs, float)*[size, -size]+[-.5,size-.5]
     verts = np.asarray(vertices, float)
-    pos = np.zeros((size,size,3), dtype=np.float32)
-    valid = np.zeros((size,size), dtype=bool)
-    normals = np.zeros((size,size,3), dtype=np.float32) if return_normals else None
-    for tri in np.asarray(faces, dtype=int):
+    rows = size-row_start if rows is None else rows
+    pos = np.zeros((rows,size,3), dtype=np.float32)
+    valid = np.zeros((rows,size), dtype=bool)
+    normals = np.zeros((rows,size,3), dtype=np.float32) if return_normals else None
+    faces = np.asarray(faces, dtype=int)
+    if rows < size:
+        y = coords[faces, 1]
+        faces = faces[(y.max(axis=1) >= row_start) & (y.min(axis=1) < row_start+rows)]
+    for tri in faces:
         a,b,c = coords[tri]; e=b-a; g=c-a
         det=e[0]*g[1]-e[1]*g[0]
         if abs(det)<1e-10: continue
         lo=np.maximum(np.ceil(np.min([a,b,c],axis=0)).astype(int),0)
         hi=np.minimum(np.floor(np.max([a,b,c],axis=0)).astype(int),size-1)
+        lo[1] = max(lo[1], row_start)
+        hi[1] = min(hi[1], row_start+rows-1)
         if np.any(hi<lo): continue
         xx,yy=np.meshgrid(np.arange(lo[0],hi[0]+1),np.arange(lo[1],hi[1]+1))
         dx,dy=xx-a[0],yy-a[1]
         beta=(dx*g[1]-dy*g[0])/det; gamma=(e[0]*dy-e[1]*dx)/det
         ok=(beta>=-1e-6)&(gamma>=-1e-6)&(beta+gamma<=1+1e-6)
         if not np.any(ok): continue
+        yy -= row_start
         pa,pb,pc=verts[tri]
         pos[yy[ok],xx[ok]]=pa+beta[ok,None]*(pb-pa)+gamma[ok,None]*(pc-pa)
         valid[yy[ok],xx[ok]]=True

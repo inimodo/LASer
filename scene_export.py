@@ -11,7 +11,7 @@ import subprocess
 
 import numpy as np
 
-from blend_budget import DEFAULT_BUDGET_MIB
+from blend_budget import DEFAULT_BUDGET_MIB, image_limit
 from campus_core import obj_export, obj_geometry
 
 
@@ -179,7 +179,8 @@ class SceneExporter:
             np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv)
             record = dict(name=name, geometry=geometry)
             if metadata:
-                for field in ('reconstruction', 'facade_coverage', 'facade_samples'):
+                for field in ('reconstruction', 'facade_coverage', 'facade_samples',
+                              'roof_sections', 'roof_gap_fill_m2'):
                     if field in metadata:
                         record[field] = metadata[field]
             self.blend_images[key]['objects'].append(record)
@@ -214,8 +215,13 @@ class SceneExporter:
         info['blend_from_local_xyz'] = ['x', 'y', 'z']
         info['blend_textures'] = self.blend_stats
         info['blend_viewport'] = 'Solid with vertex colors'
+        packed = {}
+        for record in self.blend_images.values():
+            edge = min(max(record['size']), image_limit(self.blend_stats, record))
+            for obj in record['objects']:
+                packed[obj['name']] = edge
         for asset in info['assets']:
-            asset['blender_texture_size'] = min(asset['texture_size'], self.blend_stats['max_edge_px'])
+            asset['blender_texture_size'] = packed[asset['name']]
 
     def finish(self):
         if self.glb is not None:

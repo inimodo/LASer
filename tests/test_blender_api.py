@@ -95,3 +95,31 @@ class TestBlenderAPI(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 blender_export.main('recover', legacy, safe, 1)
             bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def test_mixed_budget_and_shared_image_match_manifest(self):
+        import bpy
+        import blender_export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with tempfile.TemporaryDirectory(dir=out) as spool, \
+                    patch('scene_export.find_blender', return_value='bpy'), \
+                    patch('scene_export.run_blender', side_effect=lambda _, *args: blender_export.main(*args)), \
+                    SceneExporter(out, Path(spool), 'scene-blend', blender_texture_budget_mib=1) as writer:
+                verts = np.array([[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]])
+                assets = []
+                for name, color in [('prop_00001', 'blue'), ('building_00001', 'blue'), ('terrain', 'red')]:
+                    writer.add(out/name, verts, np.array([[0, 1, 2]]), verts[:, :2],
+                               Image.new('RGB', (512, 512), color))
+                    assets.append(dict(name=name, texture_size=512))
+                writer.finish()
+                writer.record_blender({'assets': assets})
+            bpy.ops.wm.open_mainfile(filepath=str(out/'scene.blend'), load_ui=True, use_scripts=False)
+            for asset in assets:
+                obj = bpy.context.scene.objects[asset['name']]
+                image = obj.active_material.node_tree.nodes.active.image
+                self.assertEqual(image.size[0], asset['blender_texture_size'])
+            self.assertEqual(assets[0]['blender_texture_size'], assets[1]['blender_texture_size'])
+            self.assertEqual(assets[1]['blender_texture_size'], 2*assets[2]['blender_texture_size'])
+            self.assertLessEqual(writer.blend_stats['estimated_texture_bytes'], MIB)
+            bpy.ops.wm.read_factory_settings(use_empty=True)

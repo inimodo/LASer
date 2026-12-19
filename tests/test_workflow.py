@@ -24,6 +24,8 @@ class TestGraph(unittest.TestCase):
         values = API['13']['inputs']
         self.assertEqual(values['output_mode'], 'scene-blend')
         self.assertEqual(values['building_mode'], 'Scan-guided walls')
+        self.assertEqual(values['texture_size'], '4096')
+        self.assertIn('8192', node.NODE_CLASS_MAPPINGS['LASerInputs'].FIELDS['texture_size'][0])
         self.assertEqual(values['acceleration'], 'Auto (CUDA / CPU)')
         for i in range(1, 7):
             self.assertEqual(API[str(i)]['inputs']['settings'], ['13', i-1])

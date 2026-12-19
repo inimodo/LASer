@@ -11,7 +11,7 @@ import numpy as np
 
 # Blender runs --python scripts without adding their parent to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blend_budget import describe, fit, texture_plan
+from blend_budget import building_image, describe, fit, image_limit, texture_plan
 
 
 def create_object(scene, groups, name, geometry, material):
@@ -143,7 +143,8 @@ def build(source, budget):
     scene.unit_settings.system = 'METRIC'
     scene.unit_settings.scale_length = 1.0
     records = json.loads(source.read_text(encoding='utf-8'))
-    plan = texture_plan([tuple(row['size']) for row in records], budget)
+    plan = texture_plan([tuple(row['size']) for row in records], budget,
+                        buildings=[building_image(row) for row in records])
     groups = {}
     for index, row in enumerate(records, 1):
         image = bpy.data.images.load(str(source.parent / row['file']), check_existing=False)
@@ -157,8 +158,11 @@ def build(source, budget):
             if 'facade_coverage' in asset:
                 obj['LASer wall scan support (%)'] = round(100*asset['facade_coverage'], 2)
                 obj['LASer facade samples'] = asset['facade_samples']
+            if 'roof_gap_fill_m2' in asset:
+                obj['LASer roof gap fill (m²)'] = asset['roof_gap_fill_m2']
+                obj['LASer roof sections'] = asset['roof_sections']
             objects.append(obj)
-        prepare_image(image, [obj.data for obj in objects], plan['max_edge_px'])
+        prepare_image(image, [obj.data for obj in objects], image_limit(plan, row))
         image.filepath_raw = '//' + row['file']
         report_progress(index, len(records))
     return scene, plan

@@ -27,6 +27,19 @@ class TestBlendBudget(unittest.TestCase):
         with self.assertRaises(ValueError):
             texture_plan([(512, 512)], -1)
 
+    def test_prioritize_buildings_within_budget(self):
+        sizes = [(4096, 4096)]*80 + [(2048, 2048)]*400
+        flags = [True]*80 + [False]*400
+        plan = texture_plan(sizes, buildings=flags)
+        edge, standard = plan['max_edge_px'], plan['standard_edge_px']
+        self.assertEqual(edge, 2*standard)
+        self.assertGreater(edge, texture_plan(sizes)['max_edge_px'])
+        self.assertEqual(plan['estimated_texture_bytes'],
+                         80*mip_bytes(edge, edge) + 400*mip_bytes(standard, standard))
+        self.assertLessEqual(plan['estimated_texture_bytes'], DEFAULT_BUDGET_MIB*MIB)
+        unlimited = texture_plan(sizes, 0, buildings=flags)
+        self.assertEqual(unlimited['resized'], 0)
+
     def test_recovery_uses_new_filename(self):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td)/'Gärten & Hallen.blend'

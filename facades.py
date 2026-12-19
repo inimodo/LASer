@@ -33,14 +33,12 @@ def below_eaves(points, roof, voxel):
     return reject
 
 
-def _runs(xy, edges, tolerance):
+def _runs(xy, edges, tolerance, counts):
     """Simplify the directed eaves into straight runs, keeping holes separate.
 
     The original ring vertices remain shared with the roof. Only wall fitting
     uses these straight lines, so a noisy outline need not become vertical ribs.
     """
-    if np.bincount(edges[:, 0]).max() != 1 or np.bincount(edges[:, 1]).max() != 1:
-        return  # Pinched rings have no unambiguous successor at the pinch.
     following = np.empty(len(xy), int)
     following[edges[:, 0]] = edges[:, 1]
     seen = np.zeros(len(xy), bool)
@@ -72,12 +70,22 @@ def _runs(xy, edges, tolerance):
             path = xy[ids]-xy[ids[0]]
             error = abs(path @ normal)
             along = path @ axis
-            # A fold or sharp corner must not be fitted as a single height field.
-            if error.max() > tolerance or np.any(np.diff(along) <= 0):
-                cut = int(error[1:-1].argmax())+1
+            # A few centimetres of jitter can reverse adjacent projections
+            # on a sampled eave. Split real folds but do not turn noisy points
+            # into new corners, which would disable fitting between them.
+            backward = np.maximum.accumulate(along)-along
+            # With dense side evidence a shallow projection belongs in the
+            # measured profile. Treating its ends as corners would taper the
+            # full facade to zero depth at both ends of every pilaster.
+            limit = max(.40, tolerance) if counts[ids].sum() >= 6*len(ids) else tolerance
+            if error.max() > limit or backward.max() > .15:
+                cut = int(np.maximum(error, backward)[1:-1].argmax())+1
                 pending.extend((ids[:cut+1], ids[cut:]))
-            else:
-                yield ids, along, normal
+                continue
+            if np.any(np.diff(along) <= 0):
+                distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+                along = .9*np.maximum.accumulate(np.clip(along, 0, width)) + .1*width*distance/distance[-1]
+            yield ids, along, normal
 
 
 def _profile(samples, query, gap):
@@ -119,11 +127,36 @@ def _levels(top, base, rows):
     return z
 
 
+def _align_steps(fitted):
+    """Stabilize a vertical edge when successive samples flip between two planes.
+
+    Work between ledges. Both neighbours must persist at distinct depths, so
+    a recess or cornice that crosses the column breaks the run.
+    """
+    left, middle, right = fitted[:, :-2], fitted[:, 1:-1], fitted[:, 2:]
+    on_left = abs(middle-left) < .08
+    edge = (abs(left-right) > .18) & (on_left | (abs(middle-right) < .08))
+    stable = edge[1:] & edge[:-1] & (abs(np.diff(left, axis=0)) < .08) & (abs(np.diff(right, axis=0)) < .08)
+    changing = stable & (on_left[1:] != on_left[:-1])
+    for col in np.flatnonzero(changing.sum(axis=0) >= 2):
+        ends = np.flatnonzero(~stable[:, col])+1
+        for start, stop in zip(np.r_[0, ends], np.r_[ends, len(fitted)]):
+            if stop-start < 6 or changing[start:stop-1, col].sum() < 2:
+                continue
+            rows = slice(start, stop)
+            side = left if on_left[rows, col].mean() >= .5 else right
+            middle[rows, col] = side[rows, col]
+
+
 def _denoise(fitted):
-    """Suppress isolated steps along a ledge, then average only within a layer."""
+    """Remove isolated spikes but keep narrow vertical details and sharp ledges."""
     left, middle, right = fitted[:, :-2], fitted[:, 1:-1], fitted[:, 2:]
     spike = (abs(left-right) < .08) & (abs(middle-left) > .14)
+    repeated = abs(np.diff(middle, axis=0)) < .08
+    spike[1:] &= ~repeated
+    spike[:-1] &= ~repeated
     fitted[:, 1:-1] = np.where(spike, (left+right)*.5, middle)
+    _align_steps(fitted)
     padded = np.pad(fitted, 1, constant_values=np.nan)
     total, count = np.zeros_like(fitted), np.zeros_like(fitted)
     for i, j in np.ndindex(3, 3):
@@ -154,8 +187,10 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget):
                                                      workers=cpu_threads())[0][:, -1]
         candidates = candidates[distance <= min(.85, max(max_gap, 3*voxel))]
     rows = int(np.ceil(height.max()/max(.16, voxel*1.5)))
-    # Bound temporary mesh size before the normal per-object simplification.
-    limit = min(200000, max(12000, 2*budget))
+    # Preserve vertical sampling on large facades where a row every metre
+    # could miss an entire cornice. The final per-object face cap still applies.
+    detail = min(2*budget, 2*len(candidates))
+    limit = min(200000, max(12000, 2*budget + detail))
     rows = min(rows, max(1, limit//len(rim)), 512) if len(candidates) >= 6 else 1
     grid = np.broadcast_to(rim, (rows, *rim.shape)).copy()
     grid[:, :, 2] = _levels(rim[:, 2], base_z, rows)
@@ -164,8 +199,9 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget):
     # Group samples once by closest column. Avoid testing every return against
     # every side of a complex footprint.
     order = candidates[np.argsort(column[candidates])]
-    offsets = np.r_[0, np.cumsum(np.bincount(column[order], minlength=len(rim)))]
-    for ids, along, normal in _runs(xy, edges, max(.20, 1.5*voxel)):
+    counts = np.bincount(column[order], minlength=len(rim))
+    offsets = np.r_[0, np.cumsum(counts)]
+    for ids, along, normal in _runs(xy, edges, max(.28, 1.5*voxel), counts):
         interior = ids[1:-1]
         line = xy[ids[0]] + np.outer(along[1:-1], [-normal[1], normal[0]])
         grid[:, interior, :2] = line
