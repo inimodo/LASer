@@ -140,7 +140,7 @@ def drone_labels(xyz, labels):
     return classify_drone(xyz, labels)[0]
 
 
-def classify_drone(xyz, labels, *, repair=False):
+def classify_drone(xyz, labels, *, repair=False, street=False):
     """Estimate classes and link stacked facade returns to their supporting roof.
 
     Original labels are protected unless the user opts into vegetation repair.
@@ -191,6 +191,23 @@ def classify_drone(xyz, labels, *, repair=False):
     result[unknown & (height >= .35)] = 4
     result[unknown & (height >= .35) & elevated[cells]] = 3
     result[unknown & (height >= .35) & roofs[cells]] = 2
+    if street:
+        # A car can see vertical masonry without a single roof return. Look
+        # for repeated thin planes independently of the aerial roof test.
+        above = np.flatnonzero(eligible & (height > .18))
+        if len(above) >= 30:
+            side = xyz[above]
+            row = _wall_columns(side) | _facade_rows(side)
+            if row.any():
+                row |= cKDTree(side[row]).query(side, distance_upper_bound=.23)[0] < .23
+                result[above[row]] = 2
+                # The ground cutoff also catches the lowest brick courses.
+                # Only reclaim points directly beneath a measured low wall.
+                low_wall = side[row & (height[above] < 1.)]
+                feet = np.flatnonzero(unknown & (height > .08) & (height <= .18))
+                if len(low_wall) and len(feet):
+                    dist = cKDTree(low_wall[:, :2]).query(xyz[feet, :2], distance_upper_bound=.08)[0]
+                    result[feet[dist < .08]] = 2
     # A row of balconies outside the footprint used to become a separate tree.
     # Anchor to the upper envelope of broad roofs, never to the low returns.
     anchors = np.flatnonzero((result == 2) & large[cells] & (xyz[:, 2] >= high[cells]-.25))

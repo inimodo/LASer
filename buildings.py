@@ -216,7 +216,7 @@ def facade_mask(points, roof):
     return points[:, 2] < roof[nearest, 2]-.35
 
 
-def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000):
+def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None):
     """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
     roof = _roof_samples(points, voxel, guided)
     if roof is None:
@@ -258,7 +258,7 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     base_z = np.minimum(elevation - .08, rim[:, 2] - .05)
     edges = ids.reshape(-1, 2)
     if guided:
-        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget)
+        rings, count, coverage = fit_walls(sides, rim, edges, base_z, voxel, max_gap, budget, refinement)
         stats.update(facade_samples=count, facade_coverage=round(coverage, 4))
     else:
         rings = rim[None].copy()

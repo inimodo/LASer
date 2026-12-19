@@ -65,3 +65,46 @@ def rasterize(vertices, faces, uvs, size, device, *, row_start=0, rows=None):
     wp.launch(interpolate, dim=size*rows, inputs=[v, f, uv, size, row_start, winners, p, n], device=device)
     return (p.numpy().reshape(rows, size, 3), winners.numpy().reshape(rows, size) > 0,
             n.numpy().reshape(rows, size, 3))
+
+
+@wp.kernel
+def nearest_sample(tree: wp.uint64, points: wp.array[wp.vec3], queries: wp.array[wp.vec3],
+                   limit: float, indices: wp.array[int]):
+    """Expand until the nearest candidate lies inside the searched sphere."""
+    i = wp.tid()
+    center = queries[i]
+    best = float(limit*limit)
+    found = int(-1)
+    radius = float(0.06)
+    # Typical roof and street texels find support on the first or second pass.
+    # Limit traversal on very sparse surfaces. The host resolves distant misses.
+    for _ in range(4):
+        radius = wp.min(radius, limit)
+        extent = wp.vec3(radius)
+        query = wp.bvh_query_aabb(tree, center-extent, center+extent)
+        j = int(0)
+        while wp.bvh_query_next(query, j):
+            diff = points[j]-center
+            dist = wp.dot(diff, diff)
+            if dist < best or (dist == best and j < found):
+                best = dist
+                found = j
+        if best <= radius*radius:
+            break
+        radius *= 3.
+    indices[i] = found
+
+
+class SampleIndex:
+    """One spatial index per color source, reused for all atlas bands."""
+    def __init__(self, points, device):
+        self.device = device
+        self.points = wp.array(np.ascontiguousarray(points, dtype=np.float32), dtype=wp.vec3, device=device)
+        self.tree = wp.Bvh(self.points, self.points)
+
+    def query(self, xyz, limit):
+        queries = wp.array(np.ascontiguousarray(xyz, dtype=np.float32), dtype=wp.vec3, device=self.device)
+        result = wp.empty(len(xyz), dtype=wp.int32, device=self.device)
+        wp.launch(nearest_sample, dim=len(xyz), inputs=[self.tree.id, self.points, queries, limit, result],
+                  device=self.device)
+        return result.numpy()

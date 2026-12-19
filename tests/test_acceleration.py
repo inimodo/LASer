@@ -50,6 +50,32 @@ class TestAtlas(unittest.TestCase):
         self.assertEqual(result, stats)
 
     @unittest.skipUnless(importlib.util.find_spec('warp'), 'NVIDIA Warp extension unavailable')
+    def test_scan_color_index_matches_cpu_including_misses(self):
+        from acceleration import ColorLookup
+        from cuda_atlas import SampleIndex
+        import warp as wp
+
+        rng = np.random.default_rng(42)
+        queries = rng.uniform(0, 20, (10000, 3)).astype(np.float32)
+        points = rng.uniform(0, 20, (5000, 3)).astype(np.float32)
+        reference = ColorLookup(points, None)
+        for device in ['cpu'] + wp.get_cuda_devices():
+            index = SampleIndex(points, device)
+            for radius in (.75, 1.6):
+                expected = reference.query(queries, radius)
+                self.assertTrue((expected < 0).any())
+                np.testing.assert_array_equal(index.query(queries, radius), expected)
+            # Even without a GPU, run the mixed search on the Warp CPU backend.
+            with patch('acceleration.TextureRasterizer') as rasterizer:
+                rasterizer.device.is_cuda = True
+                lookup = ColorLookup(points, rasterizer)
+                lookup.gpu = index
+                np.testing.assert_array_equal(lookup.query(queries, np.inf), reference.query(queries, np.inf))
+                self.assertGreater(lookup.cuda_hits, 0)
+                self.assertLess(lookup.cuda_hits, len(queries))
+                rasterizer._unavailable.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec('warp'), 'NVIDIA Warp extension unavailable')
     def test_warp_kernel_matches_reference(self):
         from cuda_atlas import rasterize
         import warp as wp

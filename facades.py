@@ -167,7 +167,7 @@ def _denoise(fitted):
     return np.divide(total, count, out=fitted, where=count > 0)
 
 
-def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget):
+def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None):
     """Return successive rings from eave to ground, retaining one shared seam.
 
     Each straight run is a single depth field. Unsupported locations follow a
@@ -225,6 +225,8 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget):
         hits = np.isfinite(fitted)
         if np.count_nonzero(hits.any(axis=0)) < 2:
             continue
+        if refinement is not None:
+            fitted = refinement.apply(fitted)
         fitted = _denoise(fitted)
         sample_count += len(samples)
         supported[:, interior] = hits

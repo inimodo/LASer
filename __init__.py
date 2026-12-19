@@ -50,7 +50,7 @@ class CampusRebuild:
         scan_path = scan_path.strip().strip('"')
         worker_python = worker_python.strip().strip('"')
         if not scan_path:
-            raise ValueError('Provide a LAS/LAZ file or scan directory')
+            raise ValueError('Provide a LAS/LAZ file, ROS1 bag or scan directory')
         scan=Path(scan_path).expanduser().resolve()
         if not scan.exists(): raise FileNotFoundError(f'Cannot find scan: {scan}')
         root=Path(output_folder).expanduser()
@@ -108,8 +108,8 @@ class LASerScene(CampusRebuild):
 
 NODE_CLASS_MAPPINGS = {'CampusRebuild': CampusRebuild, 'LASerScene': LASerScene}
 NODE_DISPLAY_NAME_MAPPINGS = {
-    'CampusRebuild': 'CampusRebuild • LAS/LAZ → Meshes (Advanced)',
-    'LASerScene': 'LASer • LAS/LAZ → Scene',
+    'CampusRebuild': 'CampusRebuild • LAS/LAZ/BAG → Meshes (Advanced)',
+    'LASerScene': 'LASer • LAS/LAZ/BAG → Scene',
 }
 
 

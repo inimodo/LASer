@@ -103,6 +103,27 @@ class TestGraph(unittest.TestCase):
             path.write_bytes(b'changed')
             self.assertNotEqual(initial, cls.IS_CHANGED(td))
 
+    def test_mobile_scan_options_invalidate_only_dependent_branches(self):
+        editor = node.project_nodes.LASerInputs()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'drive.BAG'
+            path.write_bytes(b'old')
+            params = dict(API['13']['inputs'], scan_path=td)
+            initial = editor.run(**params)
+            self.assertTrue(initial[3]['refine_facades'])
+            for change in (dict(bag_topic='/front'), dict(bag_frame_limit=20),
+                           dict(bag_target_frame='world'), dict(bag_alignment='Already registered'),
+                           dict(refine_facades=False), {}):
+                if not change:
+                    path.write_bytes(b'updated')
+                new = editor.run(**(params | change))
+                changed = [i for i, (a, b) in enumerate(zip(initial, new)) if a != b]
+                self.assertEqual(changed, [3] if 'refine_facades' in change else [1])
+            legacy = editor.run(**{k: v for k, v in params.items()
+                                   if not k.startswith('bag_') and k != 'refine_facades'})
+            self.assertEqual(legacy[1]['bag_frame_limit'], 0)
+            self.assertFalse(legacy[3]['refine_facades'])
+
     def test_stages_can_fail_retry_and_reexport(self):
         import laspy
         import numpy as np

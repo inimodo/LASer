@@ -10,7 +10,7 @@ else:
 failed=[]
 modules = ['numpy', 'scipy'] + geometry
 if not a.geometry:
-    modules.extend(['laspy', 'lazrs', 'PIL', 'trimesh', 'rasterio', 'pyproj'])
+    modules.extend(['rosbags.rosbag1', 'laspy', 'lazrs', 'PIL', 'trimesh', 'rasterio', 'pyproj'])
 if a.require_ai:
     modules.extend(['torch', 'nksr'])
 for m in modules:

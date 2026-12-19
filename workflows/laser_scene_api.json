@@ -27,7 +27,12 @@
       "worker_python": "",
       "wsl_distro": "Ubuntu",
       "wsl_python": "",
-      "blender_texture_budget_mib": 3072
+      "blender_texture_budget_mib": 3072,
+      "bag_topic": "",
+      "bag_alignment": "Auto (TF / odometry)",
+      "bag_target_frame": "",
+      "bag_frame_limit": 0,
+      "refine_facades": true
     }
   },
   "1": {

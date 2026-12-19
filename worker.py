@@ -1,10 +1,10 @@
-"""Local, tiled campus reconstruction: LAS/LAZ -> a textured scene or tiled assets.
+"""Local, tiled campus reconstruction: LAS/LAZ/ROS1 bag -> a textured scene or tiled assets.
 Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR requires a separate AI worker.
 """
 from pathlib import Path
 import argparse, json, os, platform, tempfile, gc, uuid
 import numpy as np
-from campus_core import cpu_threads, tile_indices, spatial_sample, laser_classes
+from campus_core import tile_indices, spatial_sample, laser_classes
 from scene_export import MODES, SceneExporter
 from geometry_session import geometry_session
 
@@ -12,10 +12,30 @@ from geometry_session import geometry_session
 def log(msg): print(msg,flush=True)
 
 
-def inspect_scan(source):
+def scan_paths(source):
+    extensions = ('.las', '.laz', '.bag')
+    paths = sorted(p for p in source.rglob('*') if p.is_file() and p.suffix.lower() in extensions) \
+        if source.is_dir() else [source]
+    if not paths or any(p.suffix.lower() not in extensions for p in paths):
+        raise ValueError('Choose a LAS, LAZ or ROS1 .bag file, or a registered LAS/LAZ directory.')
+    if len(paths) > 1 and any(p.suffix.lower() == '.bag' for p in paths):
+        raise ValueError('Choose one .bag directly. Separate drives and LAS files may use different local frames.')
+    return paths
+
+
+def inspect_scan(source, *, cache=None, metadata=None, options=None):
     import laspy
-    paths=sorted(p for p in source.rglob('*') if p.is_file() and p.suffix.lower() in ('.las', '.laz')) if source.is_dir() else [source]
-    if not paths: raise FileNotFoundError('No LAS/LAZ files found')
+    paths = scan_paths(source)
+    if paths[0].suffix.lower() == '.bag':
+        from rosbag_reader import prepare
+        if cache is None:
+            with tempfile.TemporaryDirectory() as tmp:
+                return inspect_scan(source, cache=Path(tmp), metadata=metadata, options=options)
+        bag = prepare(paths[0], cache, **(options or {}))
+        if metadata is not None:
+            metadata['rosbag'] = bag
+        return (paths, np.asarray(bag['origin']), None, bag['points'],
+                bag['color_source'] != 'neutral_gray', np.asarray(bag['maximum']))
     boxes=[]; crs_values=[]; has_rgb=False
     count = 0
     for p in paths:
@@ -36,37 +56,53 @@ def inspect_scan(source):
     return paths, origin, crs_values[0], count, has_rgb, np.max([b[1] for b in boxes], axis=0)
 
 
-def load_tiles(source, spool, tile_size, voxel, max_points):
+def _las_chunks(paths):
     import laspy
-    paths, origin, crs, _, has_rgb, _ = inspect_scan(source)
-    count=0; serial=0; keys=set()
     for p in paths:
         log(f'Reading {p.name}')
         with laspy.open(p) as fh:
             for chunk in fh.chunk_iterator(500_000):
-                pts=np.column_stack((chunk.x,chunk.y,chunk.z)).astype(float)-origin
+                pts=np.column_stack((chunk.x,chunk.y,chunk.z)).astype(float)
                 cl=np.asarray(chunk.classification,dtype=np.uint8)
                 dims=set(chunk.point_format.dimension_names)
                 if {'red','green','blue'}<=dims:
                     rgb=np.column_stack((chunk.red,chunk.green,chunk.blue)).astype(np.float32)
                     # LAS standard RGB is 16-bit. Detect common 8-bit-in-16-bit files per chunk.
                     scale=65535 if rgb.max(initial=0)>255 else 255
-                    rgb/=scale; has_rgb=True
+                    rgb/=scale
                     rgb_valid=np.ones(len(pts),np.uint8)
                 else:
                     rgb=np.zeros((len(pts),3),np.float32); rgb_valid=np.zeros(len(pts),np.uint8)
-                keep=np.isfinite(pts).all(1)&~np.isin(cl,[7,18]); count+=int(keep.sum())
-                pts,cl,rgb,rgb_valid=pts[keep],cl[keep],rgb[keep],rgb_valid[keep]
-                ij=tile_indices(pts,tile_size)
-                unique, inv=np.unique(ij,axis=0,return_inverse=True)
-                order=np.argsort(inv); bounds=np.r_[0,np.cumsum(np.bincount(inv,minlength=len(unique)))]
-                for i,key in enumerate(unique):
-                    ids=order[bounds[i]:bounds[i+1]]; key=tuple(map(int,key)); keys.add(key)
-                    # Preserve original color samples for later texture baking; cap each load later.
-                    q,r,c,rv=spatial_sample(pts[ids],voxel*.5,max_points,rgb[ids],cl[ids],rgb_valid[ids])
-                    folder=spool/f'{key[0]}_{key[1]}'; folder.mkdir(exist_ok=True)
-                    np.savez(folder/f'{serial:08}.npz',xyz=q.astype(np.float32),rgb=r,cls=c,rgb_valid=rv)
-                serial+=1
+                yield pts, cl, rgb, rgb_valid
+
+
+def load_tiles(source, spool, tile_size, voxel, max_points, *, cache=None, metadata=None, options=None):
+    info = metadata if metadata is not None else {}
+    cache = cache or spool
+    if 'rosbag' not in info:
+        paths, origin, crs, _, has_rgb, _ = inspect_scan(source, cache=cache, metadata=info, options=options)
+    if 'rosbag' in info:
+        from rosbag_reader import chunks
+        bag = info['rosbag']
+        origin, crs = np.asarray(bag['origin']), None
+        has_rgb = bag['color_source'] != 'neutral_gray'
+        stream = chunks(cache, bag)
+    else:
+        stream = _las_chunks(paths)
+    count, keys = 0, set()
+    for serial, (pts, cl, rgb, rgb_valid) in enumerate(stream):
+        pts = pts-origin
+        keep=np.isfinite(pts).all(1)&~np.isin(cl,[7,18]); count+=int(keep.sum())
+        pts,cl,rgb,rgb_valid=pts[keep],cl[keep],rgb[keep],rgb_valid[keep]
+        ij=tile_indices(pts,tile_size)
+        unique, inv=np.unique(ij,axis=0,return_inverse=True)
+        order=np.argsort(inv); bounds=np.r_[0,np.cumsum(np.bincount(inv,minlength=len(unique)))]
+        for i,key in enumerate(unique):
+            ids=order[bounds[i]:bounds[i+1]]; key=tuple(map(int,key)); keys.add(key)
+            # Preserve original color samples for later texture baking; cap each load later.
+            q,r,c,rv=spatial_sample(pts[ids],voxel*.5,max_points,rgb[ids],cl[ids],rgb_valid[ids])
+            folder=spool/f'{key[0]}_{key[1]}'; folder.mkdir(exist_ok=True)
+            np.savez(folder/f'{serial:08}.npz',xyz=q.astype(np.float32),rgb=r,cls=c,rgb_valid=rv)
     return origin, sorted(keys), count, has_rgb, crs
 
 
@@ -115,10 +151,9 @@ ATLAS_BAND_PIXELS = 2 * 1024**2
 
 def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
                  photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None):
-    from scipy.spatial import cKDTree
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
-    from acceleration import TextureRasterizer
+    from acceleration import ColorLookup, TextureRasterizer
 
     if rasterizer is None:
         rasterizer = TextureRasterizer('CPU')
@@ -129,10 +164,10 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     # A roof-only flight has no evidence for wall color. Limit facade transfer
     # to nearby measured vertical returns rather than smearing roof RGB down.
     if available.any():
-        sources.append((False, cKDTree(support[available]), support_rgb[available], np.inf))
+        sources.append((False, ColorLookup(support[available], rasterizer), support_rgb[available], np.inf))
         if facade is not None and (available & facade).any():
             wall = available & facade
-            sources.append((True, cKDTree(support[wall]), support_rgb[wall], .75))
+            sources.append((True, ColorLookup(support[wall], rasterizer), support_rgb[wall], .75))
 
     # Camera selection must stay fixed across bands of the same object.
     if projector is not None:
@@ -154,8 +189,8 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
             targets = np.flatnonzero(walls == is_wall)
             if not len(targets):
                 continue
-            d, idx = tree.query(flat[targets], workers=cpu_threads(), distance_upper_bound=distance)
-            hit = np.isfinite(d)
+            idx = tree.query(flat[targets], distance)
+            hit = idx >= 0
             selected = targets[hit]
             colors[selected] = rgb[idx[hit]]
             colored[selected] = True
@@ -179,7 +214,8 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
         img = img[tuple(indices)]
     return Image.fromarray(img), dict(triangles=len(geometry[1]), vertices=len(geometry[0]),
                                       photo_coverage=photo_hits/total, orthophoto_coverage=ortho_hits/total,
-                                      texture_size=texture_size, neutral_coverage=neutral/total)
+                                      texture_size=texture_size, neutral_coverage=neutral/total,
+                                      cuda_color_texels=sum(tree.cuda_hits for _, tree, _, _ in sources))
 
 
 def atlas_export(exporter, base, geometry, *args, lod=False):
@@ -237,14 +273,14 @@ def check_coverage(keys, manifest):
 
 def main(args):
     if not args.scan.strip():
-        raise ValueError('Provide a LAS/LAZ file or scan directory')
+        raise ValueError('Provide a LAS/LAZ file, ROS1 bag or scan directory')
     source = Path(args.scan).expanduser().resolve()
     out = (Path(args.output).expanduser().resolve() if args.output else
            Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}')
     log(f'Output: {out}')
     log(f'Non-terrain reconstruction: {args.method} ({args.device if args.method == "NKSR" else "CPU, conventional"})')
     if not source.exists(): raise FileNotFoundError(source)
-    if source.is_file() and source.suffix.lower() not in ['.las','.laz']: raise ValueError('Expected LAS or LAZ')
+    scan_paths(source)
     if not 0<=args.overlap<args.tile_size/2: raise ValueError('Overlap must be nonnegative and below half the tile size')
     if args.preview_tiles < 0: raise ValueError('Preview tile count must be zero (all) or positive')
     if out.exists() and any(out.iterdir()): raise ValueError('Output directory must be empty (prevents overwriting existing assets)')
@@ -262,11 +298,20 @@ def main(args):
               SceneExporter(out, Path(directory), args.output_mode) as exporter,
               geometry_session(args, Path(directory)) as build):
             manifest['worker_python'] = platform.python_version()
-            spool=Path(directory); origin,keys,count,has_rgb,crs=load_tiles(source,spool,args.tile_size,args.voxel,args.max_points)
+            spool = Path(directory)
+            options = {k: v for k, v in vars(args).items() if k.startswith('bag_')}
+            origin, keys, count, has_rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel,
+                                                           args.max_points, metadata=manifest, options=options)
+            if 'rosbag' in manifest:
+                poses = manifest['rosbag']['poses']
+                (spool/poses).replace(out/poses)
+                if manifest['rosbag']['alignment'] == 'Estimate motion (ICP)':
+                    manifest['warnings'].append('Estimated ICP trajectory in first-scan coordinates. Drift is possible.')
+            color_source = manifest.get('rosbag', {}).get('color_source', 'LAS RGB')
             if args.orthophoto:
                 from orthophoto import OrthophotoProjector
                 ortho=OrthophotoProjector(args.orthophoto,args.lidar_crs or crs)
-            manifest.update(origin_lidar_xyz=origin.tolist(),crs=args.lidar_crs or crs,units='metres',obj_axes='Z-up',glb_axes='Y-up',input_points=count,tile_count=len(keys),method=args.method,texture_source=('registered_photos+orthophoto' if projector and ortho else 'registered_photos' if projector else 'orthophoto' if ortho else 'LAS RGB' if has_rgb else 'neutral_gray'))
+            manifest.update(origin_lidar_xyz=origin.tolist(),crs=args.lidar_crs or crs,units='metres',obj_axes='Z-up',glb_axes='Y-up',input_points=count,tile_count=len(keys),method=args.method,texture_source=('registered_photos+orthophoto' if projector and ortho else 'registered_photos' if projector else 'orthophoto' if ortho else color_source if has_rgb else 'neutral_gray'))
             if not has_rgb and projector is None and ortho is None: manifest['warnings'].append('No registered photographs or LiDAR RGB: textures are neutral gray, not real appearance.')
             if ortho and not has_rgb and not projector: manifest['warnings'].append('Orthophoto only: steep facades and uncovered areas use neutral gray. Ground-level photographs or LAS RGB are required for true facade textures.')
             if args.preview_tiles: keys=keys[:args.preview_tiles]
@@ -329,6 +374,8 @@ def parse():
     p.add_argument('--max-points',type=int,default=400000); p.add_argument('--triangle-budget',type=int,default=40000); p.add_argument('--max-gap',type=float,default=.7)
     p.add_argument('--texture-size',type=int,choices=[256,512,1024,2048,4096],default=1024)
     p.add_argument('--vegetation',choices=['instances','mesh'],default='mesh'); p.add_argument('--preview-tiles',type=int,default=0,help='Limit tiles (default: 0 = full scan)'); p.add_argument('--lods',action='store_true')
+    from rosbag_reader import add_arguments
+    add_arguments(p)
     args = p.parse_args()
     if args.device is None:
         args.device = 'cuda' if args.method == 'NKSR' else 'cpu'

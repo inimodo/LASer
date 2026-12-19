@@ -5,11 +5,21 @@ from .workflow_nodes import (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LAS
                              REVISION, _path, _stamp, _stage)
 
 
+BAG_FIELDS = {
+    'bag_topic': ('STRING', {'default': '', 'tooltip': 'PointCloud2 topic. Leave empty to detect a single topic.'}),
+    'bag_alignment': (['Auto (TF / odometry)', 'Already registered', 'Estimate motion (ICP)'],
+                      {'tooltip': 'Use recorded poses, confirm a fixed frame, or estimate a local trajectory from overlapping scans. ICP can drift.'}),
+    'bag_target_frame': ('STRING', {'default': '', 'tooltip': 'Optional fixed frame such as map. Auto uses the recorded TF or odometry chain.'}),
+    'bag_frame_limit': ('INT', {'default': 0, 'min': 0, 'max': 10000000, 'control_after_generate': False,
+                                'tooltip': 'Read only the first N cloud messages for testing. 0 reads the whole drive.'}),
+}
+
+
 GROUPS = {
     'runtime': ('backend', 'worker_python', 'wsl_distro', 'wsl_python', 'acceleration'),
-    'source': ('scan_path', 'orthophotos', 'lidar_crs_override'),
+    'source': ('scan_path', 'orthophotos', 'lidar_crs_override', *BAG_FIELDS),
     'tiles': ('tile_size_m', 'overlap_m', 'voxel_m', 'max_points_per_tile', 'segmentation', 'preview_tiles'),
-    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods'),
+    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods', 'refine_facades'),
     'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration'),
     'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
 }
@@ -33,16 +43,16 @@ class LASerInputs:
     FIELDS = {
         'scan_path': LASerScan.FIELDS['scan_path'],
         'orthophotos': ('STRING', {'default': '', 'tooltip': 'Folder of ECW + EWW + PRJ sets, or a single ECW / GeoTIFF.'}),
-        'lidar_crs_override': ('STRING', {'default': '', 'tooltip': 'Known projected LAS CRS only. Never guess from the image CRS.'}),
+        'lidar_crs_override': ('STRING', {'default': '', 'tooltip': 'Known projected scan CRS only. Never guess from the image CRS.'}),
         'registered_photo_manifest': LASerBake.FIELDS['registered_photo_manifest'],
         'output_folder': LASerExport.FIELDS['output_folder'],
         'output_mode': (['scene-blend'] + [mode for mode in OUTPUT_MODES if mode != 'scene-blend'],),
         'preview_tiles': LASerTiles.FIELDS['preview_tiles'],
         'backend': LASerRuntime.FIELDS['backend'],
         'acceleration': (['Auto (CUDA / CPU)', 'CUDA required', 'CPU'],
-                         {'tooltip': 'Native UV rasterization on RTX. Independent of WSL2 geometry.'}),
-        'segmentation': (['LAS + drone inference', 'LAS + facade repair', 'LAS classification', 'none'],
-                         {'tooltip': 'Geometric drone inference protects supplied labels. Facade repair also rechecks vegetation labels on vertical rows next to roofs.'}),
+                         {'tooltip': 'Accelerate UV rasterization and scan color lookup on RTX. Independent of WSL2 geometry.'}),
+        'segmentation': (['LAS + drone inference', 'LAS + facade repair', 'Street LiDAR', 'LAS classification', 'none'],
+                         {'tooltip': 'Bag input automatically looks for street facades. Choose Street LiDAR for mobile LAS/LAZ. Facade repair can recheck vegetation labels.'}),
         'building_mode': (['Scan-guided walls', 'Roof + inferred walls', 'Measured surfaces'],
                           {'tooltip': 'Fit measured wall relief and infer gaps, extrude roof edges only, or use Measured surfaces for direct Poisson / neural NKSR building meshes.'}),
         'object_spacing_m': ('FLOAT', {'default': .6, 'min': .2, 'max': 2., 'step': .05,
@@ -65,13 +75,15 @@ class LASerInputs:
 
     @classmethod
     def INPUT_TYPES(cls):
-        # Keep older API prompts valid by appending an optional control.
+        # Append optional controls so older prompts and widget order remain valid.
         return {'required': cls.FIELDS, 'optional': {
             'blender_texture_budget_mib': ('INT', {
                 'default': DEFAULT_BUDGET_MIB, 'min': 0, 'max': 32768, 'step': 256,
                 'control_after_generate': False,
                 'tooltip': 'Combined Blender texture estimate including mipmaps. 0 keeps full resolution.'
-            })
+            }),
+            **BAG_FIELDS,
+            'refine_facades': ('BOOLEAN', {'default': True, 'tooltip': 'Use a small locally trained neural depth filter on dense Scan-guided walls. No downloads.'}),
         }}
 
     @classmethod
@@ -80,6 +92,9 @@ class LASerInputs:
 
     def run(self, **values):
         values.setdefault('blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
+        values.setdefault('refine_facades', False)  # existing API prompts
+        for key, (kind, config) in BAG_FIELDS.items():
+            values.setdefault(key, kind[0] if isinstance(kind, list) else config['default'])
         stamps = self.IS_CHANGED(**values)
         groups = {name: {key: values[key] for key in fields} for name, fields in GROUPS.items()}
         groups['source'].update(scan_stamp=stamps[0], image_stamp=stamps[1])
@@ -133,14 +148,15 @@ class LASerCheck(_ProjectStep, LASerRuntime):
 
 class LASerInspect(_ProjectStep, LASerScan):
     TITLE = 'LASer · Inspect scan and imagery'
-    DESCRIPTION = 'Check scan headers, orthophoto decoder, CRS and spatial overlap before meshing.'
+    DESCRIPTION = 'Inspect LAS or align ROS1 clouds, then check any optional imagery for spatial overlap.'
     GROUP = 'source'
     PREVIOUS = 'runtime'
 
     def run(self, runtime, settings, revision=0):
         path = settings['scan_path']
-        result = self.cached((runtime, path, settings['scan_stamp'], revision),
-                             lambda: LASerScan.run(self, runtime, path))
+        options = {key: settings[key] for key in BAG_FIELDS}
+        result = self.cached((runtime, path, settings['scan_stamp'], options, revision),
+                             lambda: LASerScan.run(self, runtime, path, **options))
         image = _path(settings['orthophotos'])
         if not image:
             self.images = None
@@ -173,7 +189,8 @@ class LASerReconstruct(_ProjectStep, LASerMesh):
             method='NKSR' if gpu else 'Poisson', device='cuda' if gpu else 'cpu',
             triangle_budget=settings['triangle_budget'], max_gap=settings['max_gap_m'],
             vegetation=settings['vegetation'], lods=settings['generate_lods'],
-            object_spacing=settings['object_spacing_m'], building_mode=settings['building_mode']))
+            object_spacing=settings['object_spacing_m'], building_mode=settings['building_mode'],
+            refine_facades=settings['refine_facades']))
 
 
 class LASerTexture(_ProjectStep, LASerBake):

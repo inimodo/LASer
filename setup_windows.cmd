@@ -40,7 +40,7 @@ if errorlevel 1 goto failed
 "%PY%" -E -s -X utf8 "%~dp0probe.py"
 if errorlevel 1 goto failed
 echo.
-echo Ready. Restart ComfyUI or drag a LAS or LAZ file onto run_windows.cmd.
+echo Ready. Restart ComfyUI or drag a LAS, LAZ or ROS1 .bag file onto run_windows.cmd.
 echo Worker Python: "%PY%"
 if not defined LASER_NO_PAUSE pause
 exit /b 0

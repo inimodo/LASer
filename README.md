@@ -1,6 +1,6 @@
 <img src="docs/laser.png" alt="LASer" width="216">
 
-**Windows 11 x64 · LAS/LAZ and optional orthophotos → textured 3D scenes.** LASer groups buildings, trees and props locally. Scan-guided walls follow measured ledges and recesses. Unseen surfaces are inferred and can stay gray.
+**Windows 11 x64 · LAS, LAZ or ROS1 .bag → textured 3D scenes.** LASer groups buildings, trees and props locally. Orthophotos are optional.
 
 ### Install or update
 
@@ -10,11 +10,11 @@
 
 ### Run in ComfyUI
 
-Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for adaptive 4K building textures. Saved graphs keep their settings.
+Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for car scans, local neural wall refinement and adaptive 4K textures.
 
-1. In **00 · Project inputs**, paste `scan_path`. Set `orthophotos` to the folder containing matching `.ecw`, `.eww` and `.prj` files or GeoTIFFs. Leave blank for scan color.
-2. Keep Poisson, automatic CUDA acceleration and a blank `worker_python`. Right-click **Scan & orthophotos** and choose **Run Branch** to check coverage.
-3. Choose `output_mode` and run. Use `preview_tiles=0` to keep whole buildings across tiles. Stage **06** shows the file path.
+1. In **00 · Project inputs**, paste `scan_path`. Leave `orthophotos` blank for scan color or select an ECW or GeoTIFF folder.
+2. **[Car scans](docs/guide.md#car-scans)** need one ROS1 bag with PointCloud2. Try `bag_frame_limit=30` first. Run branch **02** to check the topic and motion. Set `0` for the whole drive.
+3. Keep Poisson, Auto CUDA and a blank `worker_python`. Choose `output_mode` and run. Stage **06** shows the file path.
 
 | Output mode | What to open |
 |---|---|
@@ -31,6 +31,6 @@ Load a fresh **[laser_scene.json](workflows/laser_scene.json)** for adaptive 4K 
 
 `.\run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\Ortho"`
 
-Test one **whole building and nearby ground** in projected metres. For wall strips tagged as trees try [LAS + facade repair](docs/guide.md#building-walls). Check **04** for scan support. [8K and texture preview](docs/guide.md#building-textures) · GLB limit 4 GiB.
+Use metres and include nearby ground. Check [wall support](docs/guide.md#building-walls) in **04** and CUDA in **05**. Unseen surfaces may be inferred or gray. [8K and texture preview](docs/guide.md#building-textures) · GLB limit 4 GiB.
 
 [Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)

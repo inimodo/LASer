@@ -12,7 +12,7 @@
       ],
       "size": [
         460,
-        851
+        1008
       ],
       "flags": {},
       "order": 0,
@@ -97,7 +97,12 @@
         "",
         "Ubuntu",
         "",
-        3072
+        3072,
+        "",
+        "Auto (TF / odometry)",
+        "",
+        0,
+        true
       ],
       "color": "#12464b",
       "bgcolor": "#1d343d"
@@ -245,14 +250,14 @@
     {
       "id": 8,
       "type": "PreviewAny",
-      "title": "Scan & orthophotos",
+      "title": "Scan, frames & optional imagery",
       "pos": [
         1160,
         275
       ],
       "size": [
         435,
-        173
+        193
       ],
       "flags": {},
       "order": 8,
@@ -659,7 +664,7 @@
       "title": "First run",
       "pos": [
         40,
-        965
+        1126
       ],
       "size": [
         460,
@@ -672,7 +677,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Set scan_path and orthophotos in 00. Select the folder containing the ECW, EWW and PRJ sets. Keep the LAS CRS override empty unless you know the correct source CRS.\n\nUse preview_tiles = 1 for a test. Set 0 for the final scene so objects can span tile boundaries."
+        "Set scan_path to LAS, LAZ or one ROS1 .bag. Orthophotos are optional. A local drive has no map CRS by default.\\n\\nFor a short bag test use bag_frame_limit = 30. Check the topic and coordinate frames in 02. Set both limits to 0 for the final scene."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"

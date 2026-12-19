@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import platform
+import shutil
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -28,15 +29,34 @@ def read_info(folder):
 
 
 def scan(args, work):
-    paths, origin, crs, count, rgb, maximum = inspect_scan(Path(args.scan))
+    info = dict(scan=args.scan)
+    options = {k: v for k, v in vars(args).items() if k.startswith('bag_')}
+    paths, origin, crs, count, rgb, maximum = inspect_scan(
+        Path(args.scan), cache=work, metadata=info, options=options)
     if not count:
         raise ValueError('The selected scan contains no points.')
     size = ' × '.join(f'{v:.1f}' for v in maximum - origin)
-    summary = (f'{len(paths)} file(s) · {count:,} points\n'
-               f'Extent from local origin: {size} m\n'
-               f'CRS: {crs or "missing — verify metre units"}\n'
-               f'LAS RGB: {"available" if rgb else "absent"}')
-    return summary, dict(scan=args.scan, crs=crs, bounds=[*origin[:2].tolist(), *maximum[:2].tolist()])
+    summary = f'{len(paths)} file(s) · {count:,} points\nExtent from local origin: {size} m\n'
+    if 'rosbag' in info:
+        bag = info['rosbag']
+        summary += (f'ROS1 PointCloud2 · {bag["topic"]} · {bag["frames"]} / {bag["available_frames"]} frames\n'
+                    f'{bag["source_frame"]} → {bag["target_frame"]} · {bag["alignment"]}\n'
+                    f'{bag["color_source"]} · no CRS supplied by ROS')
+        if bag['chain']:
+            summary += '\nPose sources: ' + ', '.join(step['source'] for step in bag['chain'])
+        if bag['alignment'] == 'Estimate motion (ICP)':
+            summary += '\nEstimated local trajectory. Check for drift.'
+    else:
+        summary += (f'CRS: {crs or "missing — verify metre units"}\n'
+                    f'LAS RGB: {"available" if rgb else "absent"}')
+    info.update(crs=crs, bounds=[*origin[:2].tolist(), *maximum[:2].tolist()])
+    return summary, info
+
+
+def _copy_poses(info, source, destination):
+    if 'rosbag' in info:
+        name = info['rosbag']['poses']
+        shutil.copyfile(Path(source)/name, destination/name)
 
 
 def images(args, work):
@@ -67,12 +87,16 @@ def tile_preview(path, xyz, labels):
 def tiles(args, work):
     if not 0 <= args.overlap < args.tile_size / 2:
         raise ValueError('Overlap must be less than half the tile size.')
-    source = Path(read_info(args.scan_folder)['scan'])
+    scan_info = read_info(args.scan_folder)
+    source = Path(scan_info['scan'])
+    street = args.segmentation == 'Street LiDAR' or ('rosbag' in scan_info and
+              args.segmentation in ('LAS + drone inference', 'LAS + facade repair'))
     counts = Counter()
     inferred = linked = repaired = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
         spool = Path(raw)
-        origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points)
+        origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points,
+                                                    cache=Path(args.scan_folder), metadata=scan_info)
         if not keys:
             raise ValueError('No usable points after removing noise and non-finite coordinates.')
         selected = keys[:args.preview_tiles] if args.preview_tiles else keys
@@ -80,9 +104,10 @@ def tiles(args, work):
             xyz, colors, cls, valid = get_tile(spool, key, args.tile_size, args.overlap, args.voxel, args.max_points)
             labels = laser_classes(cls) if args.segmentation != 'none' else np.zeros_like(cls)
             links = np.empty((0, 2), np.int32)
-            if args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
+            if street or args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
                 prior = labels
-                labels, links = classify_drone(xyz, labels, repair=args.segmentation == 'LAS + facade repair')
+                labels, links = classify_drone(xyz, labels, repair=args.segmentation == 'LAS + facade repair',
+                                               street=street)
                 inferred += int(np.count_nonzero((prior == 0) & (labels != 0)))
                 # An overlap can see the same balcony from several tiles.
                 source_ids = links[:, 0]
@@ -100,15 +125,20 @@ def tiles(args, work):
                 glb_axes='Y-up', glb_from_local_xyz=['x', 'z', '-y'], input_points=count,
                 tile_count=len(keys), selected_tile_count=len(selected), keys=selected,
                 has_rgb=rgb, tile_size=args.tile_size, voxel=args.voxel, max_points=args.max_points,
-                segmentation=args.segmentation, overlap=args.overlap, inferred_samples=inferred,
+                segmentation=args.segmentation, street_lidar=street, overlap=args.overlap, inferred_samples=inferred,
                 linked_facade_samples=linked, repaired_vegetation_samples=repaired,
-                scan_bounds=read_info(args.scan_folder).get('bounds'))
+                scan_bounds=scan_info.get('bounds'))
+    if 'rosbag' in scan_info:
+        info['rosbag'] = scan_info['rosbag']
+        _copy_poses(info, args.scan_folder, work)
     summary = (f'{len(selected):,} / {len(keys):,} tiles selected\n'
                f'{sum(counts.values()):,} samples incl. overlap\n' +
                '\n'.join(f'{k}: {v:,}' for k, v in counts.items() if v))
+    if street:
+        summary += '\nStreet LiDAR · vertical surfaces can form buildings without roofs'
     if inferred:
         summary += f'\n{inferred:,} inferred sample labels'
-    if args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
+    if street or args.segmentation in ('LAS + drone inference', 'LAS + facade repair'):
         summary += (f'\nGeometric classification · {linked:,} facade returns linked to roofs'
                     f'\n{repaired:,} supplied vegetation labels changed (excluding overlap)')
     return summary, info
@@ -129,6 +159,8 @@ def _store_mesh(work, info, entry, levels):
 def _objects(args, keys, build, work, tmp, info):
     from buildings import building_shell, facade_mask
     from instances import KINDS, ObjectIndex
+    from facade_ai import FacadeFilter
+    from street import street_surface
     log('Grouping objects across tile boundaries')
     index = ObjectIndex(keys, args, tmp)
     info['joined_wings'] = index.joined_wings
@@ -143,12 +175,22 @@ def _objects(args, keys, build, work, tmp, info):
             continue
         entry = dict(name=name, tile=tiles[0], source_tiles=tiles, reconstruction=args.method)
         entry['class'] = 'vegetation' if label == 3 else kind
-        shell = None
+        shell = levels = None
         extra = {}
         guided = args.building_mode == 'Scan-guided walls'
-        if label == 2 and (guided or args.building_mode == 'Roof + inferred walls'):
+        refinement = FacadeFilter() if guided and label == 2 and getattr(args, 'refine_facades', False) else None
+        if label == 2 and guided and info.get('street_lidar'):
+            wall = street_surface(xyz, ground, args.voxel, args.max_gap, args.triangle_budget, refinement)
+            if wall is not None:
+                vertices, faces, uv, stats = wall
+                shell = vertices, faces
+                if len(faces) <= args.triangle_budget and not args.lods:
+                    levels = {0: (vertices, faces, uv)}
+                entry.update(stats, reconstruction='Measured street facade')
+                extra['facade'] = np.ones(len(xyz), bool)
+        if shell is None and label == 2 and (guided or args.building_mode == 'Roof + inferred walls'):
             completed = building_shell(xyz, ground, args.voxel, guided=guided, max_gap=args.max_gap,
-                                       budget=args.triangle_budget)
+                                       budget=args.triangle_budget, refinement=refinement)
             if completed is None:
                 info['warnings'].append(f'{name}: no reliable roof footprint. Using {args.method} on the samples.')
             else:
@@ -165,14 +207,17 @@ def _objects(args, keys, build, work, tmp, info):
                     shell = vertices, faces
                     entry.update(stats, reconstruction='Roof triangulation')
                     info['warnings'].append(f'{name}: no reliable ground near the roof. Wall base unknown.')
-        points, = spatial_sample(xyz, args.voxel, args.max_points)
-        if shell is None and len(points) < 30:
-            info['warnings'].append(f'{name}: too few samples after voxel filtering.')
-            continue
-        try:
-            levels = build(points, None, False, shell=shell)
-        except Exception as exc:
-            raise RuntimeError(f'{name}: reconstruction failed: {exc}') from exc
+        if shell is not None and refinement and refinement.samples:
+            entry.update(facade_refinement='Local depth MLP', neural_wall_samples=refinement.samples)
+        if levels is None:
+            points, = spatial_sample(xyz, args.voxel, args.max_points)
+            if shell is None and len(points) < 30:
+                info['warnings'].append(f'{name}: too few samples after voxel filtering.')
+                continue
+            try:
+                levels = build(points, None, False, shell=shell)
+            except Exception as exc:
+                raise RuntimeError(f'{name}: reconstruction failed: {exc}') from exc
         if not levels:
             info['warnings'].append(f'{name}: no supported triangles.')
             continue
@@ -187,6 +232,10 @@ def mesh(args, work):
     grouped = hasattr(args, 'object_spacing')
     info.update(method=args.method, vegetation=args.vegetation, max_gap=args.max_gap,
                 warnings=[], assets=[], vegetation_instances=[], cpu_threads=cpu_threads())
+    if 'rosbag' in info:
+        _copy_poses(info, args.tiles_folder, work)
+        if info['rosbag']['alignment'] == 'Estimate motion (ICP)':
+            info['warnings'].append('Estimated ICP trajectory in first-scan coordinates. Drift is possible.')
     if grouped:
         info.update(building_mode=args.building_mode, object_spacing_m=args.object_spacing)
         if info['selected_tile_count'] < info['tile_count']:
@@ -209,23 +258,26 @@ def mesh(args, work):
     check_coverage(keys, info)
     assets = info['assets']
     counts = Counter(a['class'] for a in assets)
-    completed = sum(bool(a.get('inferred_walls')) for a in assets)
+    inferred_only = sum(bool(a.get('inferred_walls')) and not a.get('facade_samples') for a in assets)
     fitted = [a for a in assets if a.get('facade_samples')]
     info['reconstruction_counts'] = dict(Counter(a['reconstruction'] for a in assets))
     neural = info['reconstruction_counts'].get('NKSR', 0)
     neural_buildings = sum(a['class'] == 'building' and a['reconstruction'] == 'NKSR' for a in assets)
-    if completed > len(fitted) and info.get('building_mode') == 'Scan-guided walls':
-        info['warnings'].append(f'{completed-len(fitted)} building(s) lack usable side returns. '
+    if inferred_only and info.get('building_mode') == 'Scan-guided walls':
+        info['warnings'].append(f'{inferred_only} building(s) lack usable side returns. '
                                 'Their walls follow the roof outline.')
     summary = (f'{len(assets):,} objects · {sum(a["triangles"] for a in assets):,} triangles\n'
                f'{counts["building"]} buildings · {len(fitted)} with fitted relief · '
-               f'{completed-len(fitted)} with only inferred walls\n'
+               f'{inferred_only} with only inferred walls\n'
                f'NKSR (AI) · {neural} meshes including {neural_buildings} buildings\n'
                f'{counts["vegetation"]} vegetation meshes · {counts["prop"]} props\n'
                f'{len(info["tiles_without_mesh"])} tiles without meshes\n'
                f'{len(info["vegetation_instances"])} foliage placements\n'
                f'{sum(len(a["lods"]) for a in assets)} extra LODs')
     if info.get('building_mode') == 'Scan-guided walls':
+        refined = [a for a in assets if a.get('neural_wall_samples')]
+        street = info['reconstruction_counts'].get('Measured street facade', 0)
+        summary += f'\n{street} measured street facades · {len(refined)} buildings refined with local neural filter'
         fill = sum(asset.get('roof_gap_fill_m2', 0.) for asset in assets)
         summary += f'\nRoof wings joined: {info["joined_wings"]} · {fill:.1f} m² of short roof gaps inferred'
     if fitted:
@@ -268,6 +320,7 @@ def bake(args, work):
     atlas = TextureRasterizer(getattr(args, 'acceleration', 'CPU'))
     log('Atlas rasterization: ' + atlas.name)
     info = read_info(args.mesh_folder)
+    _copy_poses(info, args.mesh_folder, work)
     origin = np.asarray(info['origin_lidar_xyz'])
     info['crs'] = args.lidar_crs or info['crs']
     sources = []
@@ -281,7 +334,7 @@ def bake(args, work):
         ortho = OrthophotoProjector(args.orthophoto, info['crs'], info.get('scan_bounds'))
         sources.append('orthophoto')
     if info.pop('has_rgb'):
-        sources.append('LAS RGB')
+        sources.append(info.get('rosbag', {}).get('color_source', 'LAS RGB'))
     elif not sources:
         info['warnings'].append('No scan RGB or imagery. Textures are neutral gray.')
     else:
@@ -337,6 +390,9 @@ def bake(args, work):
     summary = (f'{info["texture_source"]} · {atlas.name}\n{len(info["assets"])} atlases at {dimensions} px\n'
                f'Average ortho coverage: {np.mean([a["orthophoto_coverage"] for a in info["assets"]]):.1%}\n'
                f'Average photo coverage: {np.mean([a["photo_coverage"] for a in info["assets"]]):.1%}')
+    info['cuda_color_texels'] = sum(target['cuda_color_texels'] for asset in info['assets']
+                                     for _, _, target in variants(asset))
+    summary += f'\n{info["cuda_color_texels"]:,} scan colors sampled on CUDA'
     if ortho:
         summary += f'\n{len(ortho.used)} of {len(ortho.rasters)} images sampled'
     summary += f'\nAverage neutral area: {np.mean([a["neutral_coverage"] for a in info["assets"]]):.1%}'
@@ -356,6 +412,7 @@ def export(args, work):
 
     save()
     try:
+        _copy_poses(info, args.bake_folder, out)
         budget = getattr(args, 'blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         with (tempfile.TemporaryDirectory(dir=out) as tmp,
               SceneExporter(out, Path(tmp), args.mode, blender_texture_budget_mib=budget) as writer):

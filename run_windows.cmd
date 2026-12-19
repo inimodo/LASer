@@ -7,7 +7,7 @@ if not exist "%PY%" (
     goto failed
 )
 if "%~1"=="" (
-    echo Drag a LAS or LAZ file onto this launcher, or run:
+    echo Drag a LAS, LAZ or ROS1 .bag file onto this launcher, or run:
     echo run_windows.cmd "C:\Scans\site.las" scene-glb
     echo run_windows.cmd "C:\Scans\site.las" scene-blend "C:\Scans\orthophotos"
     echo Modes: scene-glb, scene-blend, scene-unity, scene-obj, tiles-glb, tiles-obj, tiles, all
@@ -21,7 +21,7 @@ set "CRS=%~4"
 if not defined MODE set "MODE=scene-glb"
 pushd "%~dp0"
 if errorlevel 1 goto failed
-echo Running native drone reconstruction with automatic atlas acceleration.
+echo Running native scan reconstruction with automatic atlas acceleration.
 "%PY%" -E -s -X utf8 project_cli.py "%SCAN%" "%MODE%" "%ORTHO%" "%CRS%"
 set "RESULT=%ERRORLEVEL%"
 popd

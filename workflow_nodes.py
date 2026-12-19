@@ -25,7 +25,7 @@ def _stamp(value, imagery=False):
     if not clean(value):
         return ''
     path = Path(_path(value))
-    suffixes = ('.ecw', '.eww', '.prj', '.wld', '.tfw', '.tiff', '.tif') if imagery else ('.las', '.laz')
+    suffixes = ('.ecw', '.eww', '.prj', '.wld', '.tfw', '.tiff', '.tif') if imagery else ('.las', '.laz', '.bag')
     if path.is_dir():
         files = sorted(p for p in path.rglob('*') if p.suffix.lower() in suffixes)
     elif imagery and path.parent.is_dir():
@@ -131,22 +131,22 @@ class LASerRuntime(_Stage):
 
 class LASerScan(_Stage):
     TITLE = 'LASer · Inspect scan'
-    DESCRIPTION = 'Read LAS/LAZ headers and check CRS and units before indexing points.'
+    DESCRIPTION = 'Read LAS/LAZ headers or align ROS1 PointCloud2 scans before tiling.'
     RETURN_TYPES = ('LASER_SCAN', 'STRING')
     RETURN_NAMES = ('scan', 'report')
-    FIELDS = {'runtime': ('LASER_RUNTIME',), 'scan_path': ('STRING', {'default': 'C:/campus/scan.las'})}
+    FIELDS = {'runtime': ('LASER_RUNTIME',), 'scan_path': ('STRING', {'default': 'C:/campus/scan.las', 'tooltip': 'LAS, LAZ, a folder of registered LAS/LAZ files or one ROS1 .bag.'})}
 
     @classmethod
     def IS_CHANGED(cls, scan_path, **kwargs):
         return _stamp(scan_path)
 
-    def run(self, runtime, scan_path, revision=0):
+    def run(self, runtime, scan_path, revision=0, **bag_options):
         path = _path(scan_path)
         if not path or not Path(path).exists():
-            raise FileNotFoundError(f'Inspect scan: select an existing LAS/LAZ file or directory. Got {path!r}')
-        if Path(path).is_file() and Path(path).suffix.lower() not in ('.las', '.laz'):
-            raise ValueError('Inspect scan: expected a .las or .laz file.')
-        return _stage('scan', runtime, scan=path)
+            raise FileNotFoundError(f'Inspect scan: select an existing LAS, LAZ, ROS1 bag or scan directory. Got {path!r}')
+        if Path(path).is_file() and Path(path).suffix.lower() not in ('.las', '.laz', '.bag'):
+            raise ValueError('Inspect scan: expected a .las, .laz or ROS1 .bag file.')
+        return _stage('scan', runtime, scan=path, **bag_options)
 
 
 class LASerTiles(_Stage):

@@ -5,11 +5,46 @@
 1. Install [CPython 3.15.3 x64](https://www.python.org/downloads/release/python-3153/) for Windows. With the [Python Install Manager](https://www.python.org/downloads/windows/) use `py install 3.15.3`. Confirm `py -3.15 -V` reports `Python 3.15.3`. Setup also checks `python` on PATH if the launcher selects another version. Choose the standard build. Free-threaded builds are unsupported.
 2. Extract the repository into a writable folder such as `C:\LASer`, or into `ComfyUI\custom_nodes\LASer` for ComfyUI. Keep the path short to leave room for generated names. Make sure `setup_windows.cmd` and `__init__.py` are directly inside the LASer folder.
 3. Double-click `setup_windows.cmd`. It creates a private environment at `%LOCALAPPDATA%\LASer\worker-3.15.3`, downloads binary dependencies, runs `pip check` and checks imports. Wait for **Ready**. Rerun after dependency updates. For missing Open3D DLLs, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
-4. Drag one metric LAS or LAZ scan onto `run_windows.cmd` for a GLB. To choose another format, open PowerShell in the LASer folder and run the command below. Results appear under `output\run_<id>\` in that folder. Each run has its own manifest and directory.
+4. Drag one metric LAS, LAZ or ROS1 .bag scan onto `run_windows.cmd` for a GLB. To choose another format, open PowerShell in the LASer folder and run the command below. Results appear under `output\run_<id>\` in that folder. Each run has its own manifest and directory.
 
 ```powershell
 .\run_windows.cmd "C:\Scans\West Campus.las" scene-blend
 ```
+
+## Car scans
+
+Rerun **setup_windows.cmd** after updating, restart ComfyUI and load the [main graph](../workflows/laser_scene.json). The private worker reads indexed **ROS1 bag v2.0** files directly on Windows, including BZ2 and LZ4 compression. No ROS installation or imagery is required.
+
+1. In **00**, select a single `.bag` in `scan_path`. Leave `orthophotos`, `registered_photo_manifest`, `lidar_crs_override` and `bag_target_frame` blank. Start with `bag_frame_limit=30`, `preview_tiles=0` and 1024 px textures. The frame limit bounds the drive before tiling. Use `0` to read all messages on the selected topic.
+2. Run the **Scan, frames & optional imagery** report branch. **02** selects a unique `sensor_msgs/PointCloud2` topic automatically. If there are several, set `bag_topic` to a listed name such as `/velodyne_points`. The reader needs Cartesian x, y, z in metres. Decode raw packets using the sensor driver before recording PointCloud2. ROS2 SQLite and MCAP recordings need conversion.
+3. Check the source and output frames, motion and point count. For reconstruction use Z up, include the road, and inspect a short section for doubled curbs or smeared windows. Check **03** for building labels. A bag automatically enables street detection under the default segmentation. Choose `Street LiDAR` explicitly for a mobile LAS/LAZ.
+4. Keep `Scan-guided walls` and `refine_facades` on. Run through **04** to check street meshes and neural refinement. Compare with the switch off to reuse the registered scan and tile checkpoints. For denser scans try `voxel_m=0.08`, an 80,000 triangle budget and 4096 px textures before processing the full route.
+
+### Vehicle motion
+
+| Setting | When to use it |
+|---|---|
+| `Auto (TF / odometry)` | Use timestamped TF or `nav_msgs/Odometry` and the sensor mount from `/tf_static` or TF. Clouds already in map, world, odom or global coordinates stay fixed. For another known fixed frame set `bag_target_frame`. |
+| `Already registered` | Select only if **every** cloud is already expressed in one stationary frame. This applies no motion correction. |
+| `Estimate motion (ICP)` | Opt into local point-to-plane registration when there are no poses. This needs successive overlapping views of static geometry in several directions. The first scan defines the local axes. Check for drift, particularly on long straight roads. |
+
+Auto uses the header time or the recording time when the stamp is zero. It composes child-to-parent transforms and interpolates translations and rotations between samples at most one second apart. Missing mounting or synchronized poses can stop the run. Use `bag_frame_limit=1` for a single-cloud check. There is one transform per cloud. Fast turns, moving objects, rolling scans and accumulated ICP drift can distort results. Per-point motion correction, global loop closure and GPS georeferencing are outside this reader.
+
+**Color and scale** · Packed RGB/RGBA or separate color channels supply scan colors. Intensity or reflectivity alone produces grayscale scaled to the selection's maximum. Geometry alone uses neutral gray. A ROS map frame does not establish a geographic CRS. Only use orthophotos if the coordinates already match a known projected system and you supply that CRS.
+
+**Output and disk** · Stage 02 caches aligned points on disk (about 37 bytes per point before tiling). The final `manifest.json` records the topic, frame chain, color source and local origin. `bag_poses.jsonl` contains a timestamp and 4×4 source-to-target transform for each usable cloud. Subtract `origin_lidar_xyz` after applying this transform to get metric scene coordinates. The full cache can be much larger than the compressed bag.
+
+**Try a synthetic drive in PowerShell** from the LASer directory. The generator writes a new file and refuses to replace an existing one.
+
+```powershell
+$python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
+$bag = "$env:TEMP\LASer-drive.bag"
+& $python .\make_demo_bag.py $bag
+.\run_windows.cmd $bag scene-blend
+& $python .\project_cli.py $bag scene-glb --bag-topic /lidar/points --bag-frame-limit 2
+```
+
+The demo has three messages, a moving base and an elevated scanner. Expect one road surface and a street facade with recessed windows, a projecting bay and a doorway. The CLI also accepts `--bag-target-frame` and `--bag-alignment` with the exact values above.
 
 ## ECW and GeoTIFF folders
 
@@ -41,7 +76,7 @@ For standalone conversion the third launcher argument is the orthophoto path. Th
 
 Update the entire LASer folder, run `setup_windows.cmd` and restart ComfyUI. Load a fresh [laser_scene.json](../workflows/laser_scene.json). Existing saved graphs keep their original nodes and settings. If any nodes are missing, check that `project_nodes.py` and `workflow_nodes.py` sit next to `__init__.py` and inspect the startup log. Reports use the built-in **Preview as Text**. The API graph was tested on ComfyUI 0.49.0.
 
-**00 · Project inputs** holds all paths and processing parameters. Paste paths from Explorer's **Copy as path**. Use `scan_path` for one LAS/LAZ or a folder of registered scans. Set `orthophotos` to the image folder or leave blank for scan-only input. Use `preview_tiles=1` for a test and `0` for final reconstruction. Keep `worker_python` blank for the Windows installation. The only per-stage control is `revision`, used to force a rerun.
+**00 · Project inputs** holds all paths and processing parameters. Paste paths from Explorer's **Copy as path**. Use `scan_path` for one ROS1 bag, LAS/LAZ file or a folder of registered LAS/LAZ scans. Set `orthophotos` to the image folder or leave blank for scan-only input. Use `preview_tiles=1` for a test and `0` for final reconstruction. Keep `worker_python` blank for the Windows installation. The only per-stage control is `revision`, used to force a rerun.
 
 | Stage | What to check in its report |
 |---|---|
@@ -143,7 +178,11 @@ Both roof modes use top returns, reject long bridges and can straighten nearly r
 
 **Reading the result** · Select a building in Blender and open **Object Properties → Custom Properties**. `LASer reconstruction` gives the method. For roof-based meshes, `LASer wall scan support (%)` estimates the share of the wall area covered by consistent side returns before mesh simplification. A low value means most of the facade is inferred. It measures geometry support independently of color. The same information is in `manifest.json` as `reconstruction`, `facade_coverage` (0–1) and `facade_samples`. For the roof, check `roof_sections` and `roof_gap_fill_m2` per object. The scene total for joined wing groups is `joined_wings`. A fitted facade can still have `inferred_walls=true` because its base and gaps are estimated.
 
-**AI and photographs** · The default classifier, wall fitting and Poisson meshing use geometry. NVIDIA Warp accelerates texture baking. For neural building reconstruction, install the [optional NKSR worker](#optional-nvidia-nksr-worker-in-wsl2), select `NKSR (WSL2 + CUDA)` and choose `Measured surfaces`. Stage 04 reports how many meshes and buildings actually used NKSR. The advanced graph also offers RandLA-Net segmentation.
+**Street elevations** · Where a car sees a tall, thin facade without a roof, LASer can reconstruct a single front surface. It samples a vertical depth map, keeps measured relief and regularizes repeated edges on dense sections. It can extend the lower rim up to 50 cm to reach nearby measured ground. Check `aligned_edge_samples` and `inferred_base_triangles` in the manifest. Street coverage estimates the meshed fraction of the projected bounding rectangle. Unseen roofs and backs remain open. Corners or broad structures can fall back to the roof or surface mesher.
+
+**AI and photographs** · The default classifier and Poisson mesher use geometry. `refine_facades` enables a small local CPU neural network on sufficiently dense guided walls. It trains once per mesh process on simulated noisy planes and depth steps. It uses eight measured neighbors and limits each neural depth correction to 5 cm. The geometric steps to align edges and connect ground are separate. Check `facade_refinement`, `neural_wall_samples` and the Blender custom properties for actual use. Sparse walls can have no eligible neighborhoods. No diffusion model, external weights or generated windows are involved.
+
+For neural surface reconstruction on the GPU, install the [optional NKSR worker](#optional-nvidia-nksr-worker-in-wsl2), select `NKSR (WSL2 + CUDA)` and choose `Measured surfaces`. This bypasses guided wall fitting. Stage 04 reports how many meshes and buildings actually used NKSR. The advanced graph also offers RandLA-Net segmentation.
 
 The guided wall represents one visible depth at each location. It cannot resolve the space behind railings or invent windows that were never scanned. Overhead ECWs can color roofs. For wall color, use scan RGB or [registered photographs](#optional-registered-ground-level-photo-texture). [CityGaussianV2](https://github.com/Linketic/CityGaussian) supports mesh extraction from trained multi-view scenes. It would need overlapping views of the facade and camera poses, for example from [COLMAP](https://github.com/Linketic/CityGaussian/blob/main/doc/data_preparation.md). LASer does not run CityGaussian.
 
@@ -157,7 +196,7 @@ Blender initially shows vertex colors. Select the building, press **Numpad /** a
 
 ### Ryzen and RTX settings
 
-Leave `backend` on `Poisson (native CPU)` for the native Windows route. The separate `acceleration` selector controls UV rasterization. `Auto (CUDA / CPU)` uses NVIDIA Warp on CUDA device 0 with a CPU fallback. `CUDA required` stops on a missing or failed CUDA device. Check the stage 05 report or each asset's `atlas_device` to confirm actual use. Keep the NVIDIA driver current. GPU baking is independent of the optional NKSR neural mesher. CPU Poisson and spatial queries use up to 32 available logical threads.
+Leave `backend` on `Poisson (native CPU)` for the native Windows route. The separate `acceleration` selector controls UV rasterization and nearest scan color lookup. `Auto (CUDA / CPU)` uses NVIDIA Warp on CUDA device 0 with a CPU fallback. `CUDA required` stops on a missing or failed CUDA device. Check **05**, `atlas_device` and `cuda_color_texels` for actual use. Distant color queries can still run on the CPU. Uncolored scans have no scan color queries. Keep the NVIDIA driver current. GPU baking is independent of the optional NKSR neural mesher. CPU Poisson and spatial queries use up to 32 available logical threads.
 
 For a 16 GB RTX 5080 with 32 GB RAM, start with 30 m tiles, 2 m overlap, 0.12 m voxels, a 400,000-point cap, 40,000 triangles per object and adaptive 4096 px building textures. Try 0.08 m voxels and a higher triangle budget on a dense crop before increasing the whole scan. Choose separate tile outputs when Blender or combined GLB staging exceeds available memory. Hardware-specific throughput and real survey accuracy still need local measurement.
 
@@ -274,7 +313,8 @@ For unattended launches set `$env:LASER_NO_PAUSE = '1'`. Use the legacy single-p
 
 ## Upstream references / model licenses
 
-- [NVIDIA Warp](https://github.com/NVIDIA/warp) supplies native GPU rasterization. See the [ECW reader section](#ecw-and-geotiff-folders) for separate decoder terms.
+- [Rosbags](https://gitlab.com/ternaris/rosbags) reads and writes ROS1 bags under Apache-2.0.
+- [NVIDIA Warp](https://github.com/NVIDIA/warp) supplies native GPU rasterization and scan color lookup. See the [ECW reader section](#ecw-and-geotiff-folders) for separate decoder terms.
 
 - NKSR: https://github.com/nv-tlabs/NKSR (model weights have their own CC-BY-SA 4.0 licensing; review upstream terms before redistributing assets).
 - Open3D-ML: https://github.com/isl-org/Open3D-ML (check the chosen pretrained weights/dataset terms).
