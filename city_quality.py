@@ -62,14 +62,29 @@ def check_mesh(vertices, faces, uv, *, solid):
     return unique, welded
 
 
-def scan_support(points, vertices, kind, voxel, minimum):
+def scan_support(points, vertices, kind, voxel, minimum, *, faces=None):
     """Check the input returns against the predicted surface, including high details."""
     distance = cKDTree(vertices).query(points)[0]
     tolerance = max(3*voxel, .27 if kind == 'building' else .18)
     if kind in ('tree', 'shrub'):
         # Multiple returns penetrate the foliage.
         tolerance = max(tolerance, .24*np.ptp(points[:, :2], axis=0).max())
-    score = float(np.mean(distance <= tolerance))
+    hits = distance <= tolerance
+    if kind == 'building' and faces is not None and not hits.all():
+        # A point can land on a long triangle far from all three corners.
+        # Test closest points on nearby triangles before rejecting sparse walls.
+        from trimesh.triangles import closest_point
+        centers = cKDTree(vertices[faces].mean(axis=1))
+        missed = np.flatnonzero(~hits)
+        k = min(len(faces), 8)
+        for start in range(0, len(missed), 4096):
+            ids = missed[start:start+4096]
+            near = centers.query(points[ids], k=k)[1]
+            tri = vertices[faces[near.ravel()]]
+            q = np.repeat(points[ids], k, axis=0)
+            dist = np.linalg.norm(q-closest_point(tri, q), axis=1)
+            hits[ids] = dist.reshape(-1, k).min(axis=1) <= tolerance
+    score = float(np.mean(hits))
     if score < minimum:
         raise Incomplete('insufficient scan support')
     return round(score, 4)
@@ -128,6 +143,7 @@ class GroundIndex:
                     ix = ids[start:start+4096]
                     xy = .5*(a[ix, :2]+b[ix, :2])
                     _, near = tree.query(xy, k=min(len(tri), 12))
+                    near = near.reshape(len(ix), -1)
                     i = np.repeat(ix, near.shape[1])
                     if _intersects(a[i], b[i], tri[near.ravel()]).any():
                         return name

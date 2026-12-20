@@ -140,7 +140,7 @@ def drone_labels(xyz, labels):
     return classify_drone(xyz, labels)[0]
 
 
-def classify_drone(xyz, labels, *, repair=False, street=False):
+def classify_drone(xyz, labels, *, repair=False, street=False, reference=None):
     """Estimate classes and link stacked facade returns to their supporting roof.
 
     Original labels are protected unless the user opts into vegetation repair.
@@ -168,6 +168,10 @@ def classify_drone(xyz, labels, *, repair=False, street=False):
             opened = nd.grey_opening(ground, size=width)
             # Allow gentle slopes and scan-edge gradients at coarser scales.
             ground = np.where(ground-opened > .25 + .035*width, opened, ground)
+    if reference is not None:
+        ground = np.full(shape, np.inf)
+        np.minimum.at(ground, cells, reference)
+        ground = _fill(ground)
     height = xyz[:, 2] - ground[cells]
     result = labels.copy()
     result[unknown & (np.abs(height) < .35)] = 1

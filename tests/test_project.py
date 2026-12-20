@@ -1,5 +1,5 @@
 from pathlib import Path
-import json
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -11,7 +11,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from project_cli import build
+from blend_input import capture
 from test_buildings import samples
 
 
@@ -20,7 +20,18 @@ class TestProject(unittest.TestCase):
         self._cross_boundaries(city=False)
 
     def test_city_uses_both_orthophotos_and_keeps_inferred_floor_neutral(self):
-        self._cross_boundaries(city=True)
+        # Exercise Windows-style process spawning, image caches and ordered
+        # merging on CPU even when the test machine has no CUDA devices.
+        import stage_worker
+        original = stage_worker.bake
+
+        def dual_cpu(args, work):
+            args.acceleration = 'CPU'
+            return original(args, work)
+
+        with (patch('parallel_work.cuda_cards', return_value=[(0, 84), (1, 42)]),
+              patch('stage_worker.bake', dual_cpu)):
+            self._cross_boundaries(city=True)
 
     def _cross_boundaries(self, city):
         import trimesh
@@ -43,17 +54,18 @@ class TestProject(unittest.TestCase):
                                    count=3, dtype='uint8', crs='EPSG:32633',
                                    transform=from_origin(400000+10*i, 5200015, .1, .1)) as ds:
                     ds.write(np.broadcast_to(np.array(color, np.uint8)[:, None, None], (3, 150, 100)))
-            out = build(scan, 'scene-glb', root, output=root/'scene', tile_size=10, texture_size=256, city=city)
-            data = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+            scene = capture(scan, root, output=root/'scene', tile_size=10, texture_size=256, city=city)
+            data = scene.report
+            if city:
+                self.assertEqual(data['atlas_device'], 'CPU + CPU')
             self.assertTrue(all(tile['used'] for tile in data['orthophotos']))
             house, = [a for a in data['assets'] if a['class'] == 'building']
             self.assertTrue(house['inferred_walls'])
             self.assertGreaterEqual(len(house['source_tiles']), 2)
             self.assertGreater(house['neutral_coverage'], .2)
             self.assertGreater(house['orthophoto_coverage'], .1)
-            scene = trimesh.load_scene(out/'scene.glb', process=False)
             mesh = scene.geometry[house['name']]
-            texture = np.asarray(mesh.visual.material.baseColorTexture)[:, :, :3]
+            texture = scene.textures[house['name']][:, :, :3]
             for sample in ([255, 0, 0], [0, 0, 255], [140, 140, 140]):
                 self.assertTrue(np.all(texture == sample, axis=2).any(), sample)
             self.assertFalse(np.all(texture == [0, 255, 0], axis=2).any())

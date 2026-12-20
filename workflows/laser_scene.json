@@ -5,14 +5,14 @@
     {
       "id": 13,
       "type": "LASerInputs",
-      "title": "00   Project inputs",
+      "title": "00   Street scan & sensor",
       "pos": [
         40,
         65
       ],
       "size": [
-        460,
-        1124
+        465,
+        469
       ],
       "flags": {},
       "order": 0,
@@ -72,41 +72,15 @@
         "Node name for S&R": "LASerInputs"
       },
       "widgets_values": [
-        "C:/campus/scan.las",
+        "C:/Scans/drive.bag",
         "",
-        "",
-        "",
-        "campus_rebuild",
-        "scene-blend",
-        0,
-        "Poisson (native CPU)",
-        "Auto (CUDA / CPU)",
-        "LAS + drone inference",
-        "Scan-guided walls",
-        0.6,
-        "mesh",
-        "4096",
-        true,
-        40000,
-        false,
-        30,
-        2,
-        0.12,
-        400000,
-        0.7,
-        "",
-        "Ubuntu",
-        "",
-        3072,
         "",
         "Auto (TF / odometry)",
-        "",
         0,
-        true,
         "",
-        false,
-        true,
-        "Filtered intensity"
+        "",
+        "",
+        "LASer_Street"
       ],
       "color": "#12464b",
       "bgcolor": "#1d343d"
@@ -564,7 +538,7 @@
     {
       "id": 6,
       "type": "LASerSave",
-      "title": "06   Export scene",
+      "title": "06   Pack Blender scene",
       "pos": [
         1765,
         1205
@@ -590,27 +564,15 @@
       ],
       "outputs": [
         {
-          "name": "manifest_path",
+          "name": "scene_path",
           "type": "STRING",
           "slot_index": 0,
           "links": null
         },
         {
-          "name": "output_directory",
-          "type": "STRING",
-          "slot_index": 1,
-          "links": null
-        },
-        {
-          "name": "scene_path",
-          "type": "STRING",
-          "slot_index": 2,
-          "links": null
-        },
-        {
           "name": "report",
           "type": "STRING",
-          "slot_index": 3,
+          "slot_index": 1,
           "links": [
             17
           ]
@@ -668,7 +630,7 @@
       "title": "First run",
       "pos": [
         40,
-        1126
+        621
       ],
       "size": [
         460,
@@ -681,7 +643,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Set scan_path to LAS, LAZ or one ROS1 .bag. Orthophotos are optional. A local drive has no map CRS by default.\\n\\nFor Ouster packets select the sensor JSON in bag_metadata. Try bag_frame_limit = 30. Check the topic and coordinate frames in 02. Set both limits to 0 for the final scene."
+        "Select mobile LAS, LAZ or a ROS1 bag. Set bag_metadata to the Ouster sensor JSON for raw packets. Leave the topic blank to detect it.\n\nUse 30 frames for a short test or 0 for the entire recording."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"
@@ -705,7 +667,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Right-click a report and choose Run Branch to stop there. Check the log path at the bottom of the report.\n\nIncrease revision to force a new run from that stage. Changing only output_mode reuses the baked scene."
+        "Run a report branch to inspect one stage. Increase its revision to repeat processing. The Blender file contains a packed report and textures."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"
@@ -729,7 +691,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Teal · ground    Orange · buildings\nGreen · vegetation    Purple · props\nGray · unclassified\n\nCheck wall support in 04. Gaps are inferred. If wall strips appear as trees, try LAS + facade repair in 00. For NKSR on buildings select Measured surfaces."
+        "Teal · ground    Orange · buildings\nGreen · vegetation    Purple · street objects\n\nFor aerial LAS or LAZ open laser_city.json."
       ],
       "color": "#2a3849",
       "bgcolor": "#1c2531"
@@ -867,7 +829,7 @@
     [
       17,
       6,
-      3,
+      1,
       12,
       0,
       "STRING"

@@ -12,7 +12,7 @@ from scipy.spatial.transform import Rotation
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bag_motion import PoseGraph, ScanOdometry
 from make_demo_bag import cloud, header, street, transform, write_demo
-from project_cli import build
+from blend_input import capture
 from rosbag_reader import CLOUD, ICP, ODOM, POSES, REGISTERED, chunks, decode, prepare, ros_types
 from worker import scan_paths
 
@@ -212,23 +212,22 @@ class TestBag(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'cannot determine'):
             icp.update(points[:4000])
 
-    def test_bag_to_glb_without_imagery(self):
+    def test_bag_to_blender_without_imagery(self):
         import trimesh
         write_demo(self.path)
-        out = build(self.path, 'scene-glb', output=self.root/'out', texture_size=256)
-        report = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+        scene = capture(self.path, output=self.root/'out', texture_size=256)
+        report = scene.report
         self.assertEqual(report['texture_source'], 'PointCloud2 RGB')
         self.assertIsNone(report['crs'])
         self.assertTrue(report['street_lidar'])
-        self.assertEqual(len((out/report['rosbag']['poses']).read_text().splitlines()), 3)
+        self.assertEqual(len(scene.attachments[report['rosbag']['poses']].splitlines()), 3)
         house, = [a for a in report['assets'] if a['class'] == 'building']
         self.assertEqual(house['reconstruction'], 'Measured street facade')
         self.assertGreater(house['neural_wall_samples'], 5000)
         self.assertGreater(house['inferred_base_triangles'], 100)
-        scene = trimesh.load_scene(out/'scene.glb', process=False)
         mesh = scene.geometry[house['name']]
         self.assertTrue(np.all(np.isfinite(mesh.visual.uv)))
-        xyz = mesh.vertices[:, [0, 2, 1]]*[1, -1, 1]+report['origin_lidar_xyz']
+        xyz = mesh.vertices+report['origin_lidar_xyz']
         self.assertGreater(np.ptp(xyz[xyz[:, 2] < .02, 0]), 15.)
         for x, z, y in ((0., 3., 4.5), (4., 1., 5.28), (-4., 4., 5.), (-6.4, 6., 5.14)):
             part = xyz[(abs(xyz[:, 0]-x) < .3) & (abs(xyz[:, 2]-z) < .3)]

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from buildings import building_shell
 from instances import classify_drone
 from make_demo_las import write_demo
-from project_cli import build
+from blend_input import capture
 from test_buildings import samples
 
 
@@ -125,8 +125,8 @@ class TestFacades(unittest.TestCase):
             cloud.classification = np.choose(labels, [1, 2, 6]).astype(np.uint8)
             cloud.red = np.where(labels == 0, 65535, 0).astype(np.uint16)
             cloud.write(root/'site.las')
-            out = build(root/'site.las', 'scene-glb', output=root/'scene', tile_size=10, texture_size=256)
-            data = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+            scene = capture(root/'site.las', output=root/'scene', tile_size=10, texture_size=256, city=False)
+            data = scene.report
             self.assertEqual(data['building_mode'], 'Scan-guided walls')
             self.assertGreater(data['linked_facade_samples'], 0)
             self.assertNotIn('NKSR', data['reconstruction_counts'])
@@ -134,9 +134,8 @@ class TestFacades(unittest.TestCase):
             house, = [a for a in data['assets'] if a['class'] != 'terrain']
             self.assertGreaterEqual(len(house['source_tiles']), 2)
             self.assertGreater(house['facade_coverage'], .2)
-            scene = trimesh.load_scene(out/'scene.glb', process=False)
             mesh = scene.geometry[house['name']]
-            texture = np.asarray(mesh.visual.material.baseColorTexture)
+            texture = scene.textures[house['name']]
             self.assertTrue(np.any(texture[:, :, 0] == 255))
-            local = mesh.vertices[:, [0, 2, 1]]*[1, -1, 1]
+            local = mesh.vertices
             self.assert_relief(local + (np.array(data['origin_lidar_xyz'])-offset))

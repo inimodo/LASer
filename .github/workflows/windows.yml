@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
+        id: bpy
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Install isolated Blender test runtime
+        run: python -m pip install --only-binary=:all: bpy==5.3.1 Pillow
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.15.3'
           architecture: x64
@@ -29,28 +36,19 @@ jobs:
         run: call setup_windows.cmd
       - name: Test worker and ComfyUI bridge
         run: '"%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe" -m unittest discover -s tests -v'
-      - name: Convert synthetic scan through the Windows launcher
+      - name: Build and reopen packed Blender scenes for an aerial scan and a moving drive
+        env:
+          LASER_BPY: ${{ steps.bpy.outputs.python-path }}
         run: |
-          set "PY=%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe"
-          "%PY%" make_demo_las.py "%RUNNER_TEMP%\sample scan.las" || exit /b 1
-          call run_windows.cmd "%RUNNER_TEMP%\sample scan.las" scene-unity || exit /b 1
-          "%PY%" -c "from pathlib import Path; import json; manifest, = Path('output').glob('run_*/manifest.json'); data = json.loads(manifest.read_text()); assert data['worker_python'] == '3.15.3' and data['status'] == 'complete' and data['method'] == 'Poisson' and any(item.get('facade_coverage', 0) > .5 for item in data['assets']) and data['atlas_device'] and (manifest.parent / data['scenes']['unity']).is_file()"
-
-      - name: Reconstruct an aerial street with the City AI launcher
-        run: |
+          set "LASER_BLENDER=%GITHUB_WORKSPACE%\tests\blender_cli.cmd"
           set "PY=%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe"
           "%PY%" make_city_demo.py "%RUNNER_TEMP%\city scan.las" || exit /b 1
-          pushd "%RUNNER_TEMP%" || exit /b 1
-          call "%GITHUB_WORKSPACE%\run_windows.cmd" --city "city scan.las" scene-glb || exit /b 1
-          popd
-          "%PY%" -c "from pathlib import Path; import json; path, = Path('output').glob('run_*/classes.png'); data = json.loads(path.with_name('manifest.json').read_text(encoding='utf-8')); assert data['workflow'] == 'City AI' and all(a['checked'] for a in data['assets']) and sum(a['closed_solid'] for a in data['assets']) == 9 and path.with_name('scene.glb').is_file()"
-
-      - name: Convert a moving ROS1 drive without orthophotos
-        run: |
-          set "PY=%LOCALAPPDATA%\LASer\worker-3.15.3\Scripts\python.exe"
           "%PY%" make_demo_bag.py "%RUNNER_TEMP%\test drive.bag" || exit /b 1
-          call run_windows.cmd "%RUNNER_TEMP%\test drive.bag" scene-glb || exit /b 1
-          "%PY%" -c "from pathlib import Path; import json; path, = Path('output').glob('run_*/bag_poses.jsonl'); data = json.loads(path.with_name('manifest.json').read_text(encoding='utf-8')); assert data['rosbag']['frames'] == 3 and data['rosbag']['target_frame'] == 'map' and any(a.get('neural_wall_samples', 0) > 0 for a in data['assets']) and path.with_name('scene.glb').is_file()"
+          pushd "%RUNNER_TEMP%" || exit /b 1
+          call "%GITHUB_WORKSPACE%\run_windows.cmd" "city scan.las" || exit /b 1
+          call "%GITHUB_WORKSPACE%\run_windows.cmd" "test drive.bag" || exit /b 1
+          popd
+          "%LASER_BPY%" tests\check_scenes.py output
 
   blender:
     runs-on: windows-2025

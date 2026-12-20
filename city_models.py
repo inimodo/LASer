@@ -209,7 +209,7 @@ def radial_object(points, kind, grade, step, budget):
     return v, f, uv, stats, None
 
 
-def terrain(points, road, key, tile_size, voxel, budget):
+def terrain(points, road, key, tile_size, voxel, budget, structures=None):
     """One bounded grid per tile. The same vertices meet along road/ground edges."""
     from city_quality import components
 
@@ -222,12 +222,23 @@ def terrain(points, road, key, tile_size, voxel, budget):
     tree = cKDTree(points[:, :2])
     d, near = tree.query(xy, k=5)
     valid = (d[:, 0] <= max(.5, step*1.6)) & (d[:, -1] < max(.9, step*2))
+    # Aerial scans often have a narrow blind strip along a facade. Extend
+    # only stable neighboring ground towards the structure, never across an
+    # unobserved courtyard or street. The contact test remains mandatory.
+    apron = np.zeros(len(valid), bool)
+    if structures is not None and len(structures) >= 75:
+        edge = np.flatnonzero(~valid & (d[:, -1] < 2.4) &
+                              (np.ptp(points[near, 2], axis=1) < .20))
+        close, index = cKDTree(structures[:, :2]).query(xy[edge], k=4)
+        tall = structures[index, 2].max(axis=1)-points[near[edge, 0], 2] > 2
+        apron[edge[tall & (close[:, -1] < 2.3)]] = True
     if not valid.any():
         return
     field = SurfaceField()
     z = np.median(points[near, 2], axis=1)
     estimate = field.fit(points[:, :2], points[:, 2], xy[valid], max(.24, step*1.5))
     z[valid] += np.clip(estimate-z[valid], -.09, .09)
+    valid |= apron
     v = np.c_[xy, z]
     a = np.arange(len(xy)).reshape(cells+1, cells+1)[:-1, :-1].ravel()
     b = a+cells+1
@@ -243,6 +254,7 @@ def terrain(points, road, key, tile_size, voxel, budget):
         for segment in np.flatnonzero(groups >= max(12, 3./step**2)):
             used, inv = np.unique(f[ix == segment], return_inverse=True)
             support = np.unique(near[used])
-            stats = dict(surface_units=field.units, learned_samples=field.observations,
+            stats = dict(inferred_apron_vertices=int(apron[used].sum()),
+                         surface_units=field.units, learned_samples=field.observations,
                          surface_spacing_m=round(step, 4))
             yield kind, v[used], inv.reshape(-1, 3), _extent(xy[used]), stats, support

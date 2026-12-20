@@ -29,8 +29,10 @@ class TestBlenderAPI(unittest.TestCase):
             path = Path(tmp)/'solid.npz'
             np.savez(path, verts=v, faces=np.arange(12).reshape(4, 3), uv=uv)
             obj = blender_export.create_object(bpy.context.scene, {}, 'street_lamp_00001', path,
-                                               bpy.data.materials.new('Lamp'), semantic='street_lamp')
-        self.assertEqual(obj.users_collection[0].name, 'Street lamps')
+                                               bpy.data.materials.new('Lamp'), semantic='street_lamp',
+                                               collections=['Street furniture', 'Street lamps'])
+        parent = bpy.context.scene.collection.children['Street furniture']
+        self.assertEqual(obj.users_collection[0], parent.children['Street lamps'])
         self.assertEqual(len(obj.data.vertices), 4)
         self.assertEqual(len(obj.data.edges), 6)
         np.testing.assert_allclose([obj.data.vertices[i.vertex_index].co+obj.location for i in obj.data.loops], v)
@@ -82,7 +84,7 @@ class TestBlenderAPI(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=out) as spool, \
                     patch('scene_export.find_blender', return_value='bpy'), \
                     patch('scene_export.run_blender', side_effect=invoke), \
-                    SceneExporter(out, Path(spool), 'scene-blend') as writer:
+                    SceneExporter(out, Path(spool)) as writer:
                 verts = np.array([[100, 200, 7], [102, 200, 7], [100, 204, 9]], np.float32)
                 uv = np.array([[.25, .25], [.75, .25], [.25, .75]])
                 image = Image.new('RGB', (512, 512), 'red')
@@ -126,7 +128,7 @@ class TestBlenderAPI(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=out) as spool, \
                     patch('scene_export.find_blender', return_value='bpy'), \
                     patch('scene_export.run_blender', side_effect=lambda _, *args: blender_export.main(*args)), \
-                    SceneExporter(out, Path(spool), 'scene-blend', blender_texture_budget_mib=1) as writer:
+                    SceneExporter(out, Path(spool), blender_texture_budget_mib=1) as writer:
                 verts = np.array([[0., 0., 1.], [1., 0., 1.], [0., 1., 1.]])
                 assets = []
                 for name, color in [('prop_00001', 'blue'), ('building_00001', 'blue'), ('terrain', 'red')]:

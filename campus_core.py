@@ -2,12 +2,16 @@
 from pathlib import Path
 import json
 import os
+from contextvars import ContextVar
 import numpy as np
+
+
+thread_limit = ContextVar('thread_limit', default=32)
 
 
 def cpu_threads():
     """Use all available logical cores on a 9950X3D, respecting process affinity."""
-    return min(32, getattr(os, 'process_cpu_count', os.cpu_count)() or 1)
+    return min(thread_limit.get(), getattr(os, 'process_cpu_count', os.cpu_count)() or 1)
 
 
 def tile_indices(xyz, size):
@@ -71,30 +75,6 @@ def project(points, world_to_camera, intrinsics):
         u = q[:,0] / z * fx + cx
         v = q[:,1] / z * fy + cy
     return u,v,z
-
-
-def obj_export(path, verts, faces, uv=None, image=None):
-    path = Path(path)
-    has_uv = uv is not None and image is not None
-    if has_uv:
-        mtl = path.with_suffix('.mtl')
-        mtl.write_text(f'newmtl campus\nKd 1 1 1\nmap_Kd {Path(image).name}\n', encoding='utf-8')
-    with path.open('w', encoding='utf-8') as f:
-        f.write('# CampusRebuild | metres, Z-up, shared local origin\n')
-        if has_uv: f.write(f'mtllib {mtl.name}\nusemtl campus\n')
-        obj_geometry(f, verts, faces, uv if has_uv else None)
-
-
-def obj_geometry(f, verts, faces, uv=None, offset=0):
-    """Append one object, keeping position and UV indices in lockstep."""
-    np.savetxt(f, verts, fmt='v %.6f %.6f %.6f')
-    if uv is not None:
-        np.savetxt(f, uv, fmt='vt %.8f %.8f')
-        i = np.asarray(faces, dtype=np.int64)+1+offset
-        for a,b,c in i:
-            f.write(f'f {a}/{a} {b}/{b} {c}/{c}\n')
-    else:
-        np.savetxt(f, np.asarray(faces,dtype=np.int64)+1+offset, fmt='f %d %d %d')
 
 
 def raster_surface(vertices, faces, uvs, size, return_normals=False, *, row_start=0, rows=None):

@@ -1,4 +1,4 @@
-"""Regression cases for the object-first graph, including the actual GLB."""
+"""Regression cases for the object-first graph, including the Blender mesh inputs."""
 from collections import Counter
 import json
 from pathlib import Path
@@ -14,7 +14,7 @@ from city_field import SurfaceField
 from city_models import Incomplete
 from city_quality import check_mesh, GroundIndex, scan_support
 from make_city_demo import write_city
-from project_cli import build
+from blend_input import capture
 from stage_worker import run_stage, read_info
 
 
@@ -166,13 +166,12 @@ class TestCityScene(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_city(root/'town.las')
-            out = build(root/'town.las', 'scene-glb', output=root/'scene', texture_size=256, city=True)
-            data = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+            scene = capture(root/'town.las', output=root/'scene', texture_size=256, city=True)
+            data = scene.report
             self.assertEqual(data['workflow'], 'City AI')
-            self.assertTrue((out/data['class_map']).is_file())
+            self.assertTrue(scene.attachments[data['class_map']])
             self.assertGreater(data['repaired_vegetation_samples'], 10000)
             self.assertGreater(len(data['rejected']), 0)
-            scene = trimesh.load_scene(out/'scene.glb', process=False)
             self.assertEqual(set(scene.geometry), {a['name'] for a in data['assets']})
             solids = [a for a in data['assets'] if a['closed_solid']]
             self.assertEqual(Counter(a['class'] for a in solids), OBJECTS)
@@ -196,7 +195,7 @@ class TestCityScene(unittest.TestCase):
             self.assertGreater(house['triangles'], max(40000, house['samples']))
             self.assertGreater(house['neural_wall_samples'], 10000)
             v = scene.geometry[house['name']].vertices
-            xyz = v[:, [0, 2, 1]]*[1, -1, 1]+data['origin_lidar_xyz']-[406000, 5200000, 200]
+            xyz = v+data['origin_lidar_xyz']-[406000, 5200000, 200]
             for x, z, depth in ((7.5, 2.1, .24), (7.5, 5.3, .24), (9., 2.1, 0.), (7.5, 1.08, -.15)):
                 near = (abs(xyz[:, 0]-x) < .25) & (abs(xyz[:, 2]-z) < .08) & (abs(xyz[:, 1]-11) < 1)
                 self.assertGreater(near.sum(), 4)

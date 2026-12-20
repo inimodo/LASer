@@ -2,41 +2,15 @@
   "13": {
     "class_type": "LASerInputs",
     "inputs": {
-      "scan_path": "C:/campus/scan.las",
+      "scan_path": "C:/Scans/drive.bag",
+      "bag_metadata": "",
+      "bag_topic": "",
+      "bag_alignment": "Auto (TF / odometry)",
+      "bag_frame_limit": 0,
       "orthophotos": "",
       "lidar_crs_override": "",
       "registered_photo_manifest": "",
-      "output_folder": "campus_rebuild",
-      "output_mode": "scene-blend",
-      "preview_tiles": 0,
-      "backend": "Poisson (native CPU)",
-      "acceleration": "Auto (CUDA / CPU)",
-      "segmentation": "LAS + drone inference",
-      "building_mode": "Scan-guided walls",
-      "object_spacing_m": 0.6,
-      "vegetation": "mesh",
-      "texture_size": "4096",
-      "adaptive_textures": true,
-      "triangle_budget": 40000,
-      "generate_lods": false,
-      "tile_size_m": 30,
-      "overlap_m": 2,
-      "voxel_m": 0.12,
-      "max_points_per_tile": 400000,
-      "max_gap_m": 0.7,
-      "worker_python": "",
-      "wsl_distro": "Ubuntu",
-      "wsl_python": "",
-      "blender_texture_budget_mib": 3072,
-      "bag_topic": "",
-      "bag_alignment": "Auto (TF / odometry)",
-      "bag_target_frame": "",
-      "bag_frame_limit": 0,
-      "refine_facades": true,
-      "bag_metadata": "",
-      "infer_windows": false,
-      "clean_objects": true,
-      "bag_shading": "Filtered intensity"
+      "output_folder": "LASer_Street"
     }
   },
   "1": {
@@ -169,7 +143,7 @@
     "inputs": {
       "source": [
         "6",
-        3
+        1
       ]
     }
   }

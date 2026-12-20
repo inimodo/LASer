@@ -10,6 +10,7 @@ from scipy.spatial import cKDTree
 from city_ai import KINDS, instance_model, shape_features, roof_groups
 from city_models import Incomplete, house, radial_object, terrain
 from city_preview import ClassMap
+from city_categories import collection_path, dimensions
 from city_quality import GroundIndex, check_mesh, scan_support
 from cleanup import keep_returns
 from instances import ObjectIndex, crowns, tile_path
@@ -28,13 +29,22 @@ def _reject(info, stage, name, reason):
     info['rejected'].append(dict(stage=stage, name=name, reason=str(reason)))
 
 
-def _identify(points, ground, threshold):
+def _identify(points, ground, threshold, layer=None):
     if len(ground) < 12:
         raise Incomplete('no local ground')
     center = np.median(points[:, :2], axis=0)
     distance, ix = cKDTree(ground[:, :2]).query(center, k=12)
     grade = float(np.median(ground[ix, 2]))
-    score = instance_model().predict(shape_features(points, grade))
+    features = shape_features(points, grade)
+    score = instance_model().predict(features)
+    # Long vehicles and low outbuildings overlap in the extended model.
+    # Recheck broad structure proposals with the house-scale network.
+    if layer == 2 and score[1] < threshold and len(points) >= 75:
+        width, length = dimensions(points)
+        if width >= 2.65 and length <= 34:
+            local = instance_model(extended=False).predict(features)
+            if local[1] >= threshold:
+                score = local
     best = score.argmax()
     kind = KINDS[best]
     if not best or score[best] < threshold:
@@ -44,6 +54,14 @@ def _identify(points, ground, threshold):
         raise Incomplete('no nearby base samples')
     if kind not in ('building', 'tree') and low > .55:
         raise Incomplete('unsupported elevated cluster')
+    if kind in ('street_lamp', 'pole', 'sign'):
+        shaft = points[points[:, 2] < grade+.7*high]
+        if high > 14 or len(shaft) < 12 or dimensions(shaft)[1] > .55:
+            raise Incomplete('no credible shaft')
+    if kind == 'fence' and high > 4:
+        raise Incomplete('excessive fence height')
+    if kind == 'tree' and dimensions(points)[0] < .11*high:
+        raise Incomplete('implausibly narrow crown')
     if kind == 'shrub' and low > .40:
         raise Incomplete('insufficient low foliage')
     if kind == 'tree' and (high < 2.4 or high-low < max(1.3, .3*high)):
@@ -51,6 +69,23 @@ def _identify(points, ground, threshold):
     if kind == 'building' and (high < 2. or len(points) < 75):
         raise Incomplete('insufficient structure')
     return kind, round(float(score[best]), 4), grade
+
+
+def street_object(xyz, ground, tiles, index, voxel, budget):
+    """Apply the same instance and solid checks to mobile vegetation and props."""
+    kind, score, grade = _identify(xyz, ground, .70)
+    if kind == 'building':
+        raise Incomplete('a building requires facade or roof evidence')
+    v, f, uv, stats, _ = radial_object(xyz, kind, grade, voxel, budget)
+    model = v.astype(np.float32), f.astype(np.int32), uv.astype(np.float32)
+    verts, faces = check_mesh(*model, solid=True)
+    stats.update(tile=tiles[0], source_tiles=tiles, checked=True, closed_solid=True,
+                 grade=grade, confidence=score, samples=len(xyz), reconstruction='RBF object field',
+                 scan_support=scan_support(xyz, verts, kind, voxel, .65),
+                 ground_contact=index.contact(tiles, verts, faces))
+    stats['class'] = kind
+    stats['collections'] = collection_path(kind, xyz, stats)
+    return stats, model
 
 
 def split(args, work):
@@ -70,7 +105,7 @@ def split(args, work):
             if keep.sum() < args.min_samples:
                 raise Incomplete('too few returns')
             xyz, rgb, valid = xyz[keep], rgb[keep], valid[keep]
-            kind, score, grade = _identify(xyz, ground, args.confidence)
+            kind, score, grade = _identify(xyz, ground, args.confidence, layer)
             # Correct canopy proposals from the point pass before fitting.
             if kind == 'building':
                 groups = roof_groups(xyz, ground, info['voxel'])
@@ -87,7 +122,7 @@ def split(args, work):
                 try:
                     if len(points) < args.min_samples:
                         raise Incomplete('too few instance samples')
-                    kind, score, grade = _identify(points, ground, args.confidence)
+                    kind, score, grade = _identify(points, ground, args.confidence, layer)
                 except Incomplete as exc:
                     _reject(info, 'classify', f'group_{number}_{part}', exc)
                     continue
@@ -113,6 +148,7 @@ def _candidate(work, info, item, model, xyz, rgb, valid, facade=None):
     v, f, uv, stats = model
     name = item['name']
     item.update(stats, triangles=len(f), lods=[], samples=len(xyz))
+    item['collections'] = collection_path(item['class'], v if item['class'] == 'building' else xyz, item)
     np.savez(work/(name+'.npz'), verts=v.astype(np.float32), faces=f.astype(np.int32), uv=uv.astype(np.float32))
     extra = {} if facade is None else dict(facade=facade)
     np.savez(work/(name+'_support.npz'), xyz=xyz, colors=rgb, valid=valid, **extra)
@@ -130,17 +166,19 @@ def reconstruct(args, work):
     for i, key in enumerate(keys, 1):
         with np.load(tile_path(args.tiles_folder, key)) as tile:
             surface = tile['labels'] == 1
+            structures = tile['xyz'][tile['labels'] == 2]
             xyz, rgb = tile['xyz'][surface], tile['colors'][surface]
             valid, road = tile['valid'][surface], tile['road'][surface]
         if len(xyz) >= 12:
             for kind, v, f, uv, stats, ix in terrain(xyz, road, key, info['tile_size'], info['voxel'],
-                                                      args.triangle_budget):
+                                                      args.triangle_budget, structures):
                 sequence[kind] += 1
                 item = dict(name=f'{kind}_{sequence[kind]:05d}', tile=key, source_tiles=[key],
                             reconstruction='RBF height field', **{'class': kind})
                 _candidate(work, info, item, (v, f, uv, stats), xyz[ix], rgb[ix], valid[ix])
         log(f'LASER_PROGRESS {i} {total} Ground tile {key}')
-    for i, item in enumerate(objects, len(keys)+1):
+    def fit(item):
+        local = dict(rejected=[], candidates=[])
         name, kind = item['name'], item['class']
         with np.load(Path(args.objects_folder)/(name+'.npz')) as data:
             xyz = data['xyz']
@@ -152,14 +190,25 @@ def reconstruct(args, work):
                     result = radial_object(xyz, kind, item['grade'], info['voxel'], args.triangle_budget)
                     item['reconstruction'] = ('RBF radial field' if kind in ('tree', 'shrub')
                                               else 'RBF cross sections')
-                _candidate(work, info, item, result[:4], xyz, data['colors'], data['valid'], result[4])
+                _candidate(work, local, item, result[:4], xyz, data['colors'], data['valid'], result[4])
             except Incomplete as exc:
-                _reject(info, 'reconstruct', name, exc)
-        log(f'LASER_PROGRESS {i} {total} Fitted {name}')
+                _reject(local, 'reconstruct', name, exc)
+        return local
+
+    from parallel_work import geometry_workers
+    with geometry_workers(len(objects)) as distribute:
+        for i, result in enumerate(distribute(fit, objects), len(keys)+1):
+            info['candidates'].extend(result['candidates'])
+            info['rejected'].extend(result['rejected'])
+            log(f'LASER_PROGRESS {i} {total} Processed {objects[i-len(keys)-1]["name"]}')
     candidates = info['candidates']
+    houses = [a for a in candidates if a['class'] == 'building']
+    coverage = np.mean([a['facade_coverage'] for a in houses]) if houses else 0.
+    failures = [r['reason'] for r in info['rejected'] if r['stage'] == 'reconstruct']
     return (f'{len(candidates)} candidates · {sum(a["triangles"] for a in candidates):,} triangles\n'
             f'{_counts(a["reconstruction"] for a in candidates)}\n'
-            f'{sum(a.get("facade_samples", 0) for a in candidates):,} facade returns fitted'), info
+            f'{sum(a["facade_samples"] for a in houses):,} facade returns · mean wall coverage {coverage:.1%}\n'
+            f'Fitting exclusions · {_counts(failures)}'), info
 
 
 def verify(args, work):
@@ -184,7 +233,7 @@ def verify(args, work):
             if solid:
                 with np.load(source/(name+'_support.npz')) as points:
                     item['scan_support'] = scan_support(points['xyz'], verts, kind, info['voxel'],
-                                                        info['min_scan_support'])
+                                                        info['min_scan_support'], faces=faces)
                 item['ground_contact'] = ground.contact(item['source_tiles'], verts, faces)
             else:
                 ground.add(name, item['tile'], verts)

@@ -3,7 +3,7 @@ from campus_core import raster_surface
 
 
 class TextureRasterizer:
-    def __init__(self, mode):
+    def __init__(self, mode, ordinal=0):
         self.mode = mode
         self.device = None
         self.reason = ''
@@ -13,7 +13,7 @@ class TextureRasterizer:
                 wp.config.quiet = True
                 wp.init()
                 if wp.is_cuda_available():
-                    self.device = wp.get_device('cuda:0')
+                    self.device = wp.get_device(f'cuda:{ordinal}')
                 else:
                     if mode == 'CUDA required':
                         raise RuntimeError('No CUDA device available to NVIDIA Warp')
@@ -34,7 +34,7 @@ class TextureRasterizer:
     def name(self):
         if self.device is None:
             return 'CPU'
-        return f'CUDA · {self.device.name}' if self.device.is_cuda else 'CPU (Warp)'
+        return f'CUDA · {self.device.name} ({self.device})' if self.device.is_cuda else 'CPU (Warp)'
 
     def __call__(self, vertices, faces, uv, size, *, row_start=0, rows=None):
         if self.device is not None:

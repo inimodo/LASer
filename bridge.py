@@ -8,7 +8,6 @@ import threading
 import uuid
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT_MODES = ['scene-glb', 'scene-obj', 'scene-blend', 'scene-unity', 'tiles-glb', 'tiles-obj', 'tiles', 'all']
 
 
 def clean(value):
@@ -72,8 +71,8 @@ def interpreter(worker_python='', distro=None):
         return wsl_prefix(distro) + [python]
     exe = Path(python).expanduser() if python else _native_worker()
     if not exe.is_file():
-        raise FileNotFoundError(f'No native worker at {exe}. Run setup_windows.cmd and leave '
-                                'worker_python blank, or set it to the worker executable.')
+        raise FileNotFoundError(f'No native worker at {exe}. Run setup_windows.cmd and '
+                                'restart ComfyUI.')
     # Ignore the portable ComfyUI Python configuration, including PYTHONHOME.
     return [str(exe.resolve() if os.name == 'nt' else exe.absolute()), '-E', '-s', '-X', 'utf8']
 

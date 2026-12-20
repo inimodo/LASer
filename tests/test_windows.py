@@ -10,7 +10,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import scene_export
-import worker
 
 from comfy_loader import node
 
@@ -18,7 +17,7 @@ from comfy_loader import node
 class TestWindows(unittest.TestCase):
     def test_worker_selection(self):
         with patch.object(node.bridge, 'os', types.SimpleNamespace(name='nt')):
-            mode = node._compact_worker_mode
+            mode = node.bridge._compact_worker_mode
             self.assertEqual(mode('Poisson', ''), 'native')
             self.assertEqual(mode('Poisson', r'C:\User Files\Scripts\python.exe'), 'native')
             self.assertEqual(mode('NKSR', ''), 'WSL2')
@@ -34,12 +33,14 @@ class TestWindows(unittest.TestCase):
             with patch.object(node.bridge, 'os', win):
                 self.assertEqual(node.bridge._native_worker(), installed)
 
-    def test_cli_preserves_explicit_ai(self):
-        with patch.object(worker, 'os', types.SimpleNamespace(name='nt')):
-            for flags, result in [([], ('Poisson', 'cpu')), (['--method', 'NKSR'], ('NKSR', 'cuda'))]:
-                with patch.object(sys, 'argv', ['worker.py', '--scan', 'test.las', *flags]):
-                    args = worker.parse()
-                    self.assertEqual((args.method, args.device), result)
+    def test_launcher_routes_aerial_and_drive(self):
+        import project_cli
+        for name in ('drive.bag', 'site.las'):
+            with (patch.object(sys, 'argv', ['project_cli.py', name]),
+                  patch.object(project_cli, 'build') as run):
+                project_cli.main()
+                self.assertEqual(run.call_args.kwargs['scan'], name)
+                self.assertNotIn('mode', run.call_args.kwargs)
 
     def test_blender_msi_locations(self):
         with tempfile.TemporaryDirectory() as td:

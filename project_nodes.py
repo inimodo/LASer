@@ -2,7 +2,6 @@
 from pathlib import Path
 
 from .blend_budget import DEFAULT_BUDGET_MIB
-from .bridge import OUTPUT_MODES
 from .workflow_nodes import (LASerRuntime, LASerScan, LASerTiles, LASerMesh, LASerBake, LASerExport,
                              REVISION, _path, _stamp, _stage)
 
@@ -22,9 +21,9 @@ GROUPS = {
     'runtime': ('backend', 'worker_python', 'wsl_distro', 'wsl_python', 'acceleration'),
     'source': ('scan_path', 'orthophotos', 'lidar_crs_override', *BAG_FIELDS),
     'tiles': ('tile_size_m', 'overlap_m', 'voxel_m', 'max_points_per_tile', 'segmentation', 'preview_tiles'),
-    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'generate_lods', 'refine_facades', 'infer_windows', 'clean_objects'),
+    'mesh': ('building_mode', 'object_spacing_m', 'triangle_budget', 'max_gap_m', 'vegetation', 'refine_facades', 'infer_windows', 'clean_objects'),
     'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size', 'adaptive_textures', 'acceleration', 'bag_shading'),
-    'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
+    'export': ('output_folder', 'blender_texture_budget_mib'),
 }
 
 
@@ -37,7 +36,7 @@ def fingerprints(scan_path, orthophotos, registered_photo_manifest):
 
 
 class LASerInputs:
-    TITLE = 'LASer · Project inputs'
+    TITLE = 'LASer · Street scan'
     DESCRIPTION = 'Set the scan, imagery and reconstruction options here. Each output feeds one stage.'
     CATEGORY = 'LASer'
     FUNCTION = 'run'
@@ -49,7 +48,6 @@ class LASerInputs:
         'lidar_crs_override': ('STRING', {'default': '', 'tooltip': 'Known projected scan CRS only. Never guess from the image CRS.'}),
         'registered_photo_manifest': LASerBake.FIELDS['registered_photo_manifest'],
         'output_folder': LASerExport.FIELDS['output_folder'],
-        'output_mode': (['scene-blend'] + [mode for mode in OUTPUT_MODES if mode != 'scene-blend'],),
         'preview_tiles': LASerTiles.FIELDS['preview_tiles'],
         'backend': LASerRuntime.FIELDS['backend'],
         'acceleration': (['Auto (CUDA / CPU)', 'CUDA required', 'CPU'],
@@ -65,7 +63,6 @@ class LASerInputs:
                          {'tooltip': 'Maximum atlas edge. 8192 is for detailed building crops with high-resolution imagery.'}),
         'adaptive_textures': ('BOOLEAN', {'default': True, 'tooltip': 'Prioritize building detail. Limit terrain, trees and props to 2048 px and reduce small objects.'}),
         'triangle_budget': LASerMesh.FIELDS['triangle_budget'],
-        'generate_lods': LASerMesh.FIELDS['generate_lods'],
         'tile_size_m': LASerTiles.FIELDS['tile_size_m'],
         'overlap_m': LASerTiles.FIELDS['overlap_m'],
         'voxel_m': LASerTiles.FIELDS['voxel_m'],
@@ -78,20 +75,11 @@ class LASerInputs:
 
     @classmethod
     def INPUT_TYPES(cls):
-        # Append optional controls so older prompts and widget order remain valid.
-        return {'required': cls.FIELDS, 'optional': {
-            'blender_texture_budget_mib': ('INT', {
-                'default': DEFAULT_BUDGET_MIB, 'min': 0, 'max': 32768, 'step': 256,
-                'control_after_generate': False,
-                'tooltip': 'Combined Blender texture estimate including mipmaps. 0 keeps full resolution.'
-            }),
-            **{k: v for k, v in BAG_FIELDS.items() if k != 'bag_metadata'},
-            'refine_facades': ('BOOLEAN', {'default': True, 'tooltip': 'Use a small locally trained neural depth filter on dense Scan-guided walls. No downloads.'}),
-            'bag_metadata': BAG_FIELDS['bag_metadata'],
-            'infer_windows': ('BOOLEAN', {'default': False, 'tooltip': 'Add illustrative recessed windows to unobserved, straight building walls. These are estimates.'}),
-            'clean_objects': ('BOOLEAN', {'default': True, 'tooltip': 'Reduce roof noise and remove small isolated airborne clusters near known ground.'}),
-            'bag_shading': (['Filtered intensity', 'Neutral', 'Raw intensity'],
-                            {'tooltip': 'Grayscale ROS intensity only. Neutral disables it. RGB and photos are unchanged.'}),
+        return {'required': {
+            'scan_path': ('STRING', {'default': 'C:/Scans/drive.bag'}),
+            **{k: BAG_FIELDS[k] for k in ('bag_metadata', 'bag_topic', 'bag_alignment', 'bag_frame_limit')},
+            **{k: cls.FIELDS[k] for k in ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest')},
+            'output_folder': ('STRING', {'default': 'LASer_Street'}),
         }}
 
     @classmethod
@@ -108,8 +96,11 @@ class LASerInputs:
         return ((stamps[0], sidecars), *stamps[1:])
 
     def run(self, **values):
+        defaults = {k: v[0][0] if isinstance(v[0], list) else v[1]['default'] for k, v in self.FIELDS.items()}
+        defaults.update(segmentation='Street LiDAR', refine_facades=True, voxel_m=.08, triangle_budget=120000)
+        values = defaults | values
         values.setdefault('blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
-        values.setdefault('refine_facades', False)  # existing API prompts
+        values.setdefault('refine_facades', True)
         for key, (kind, config) in BAG_FIELDS.items():
             values.setdefault(key, kind[0] if isinstance(kind, list) else config['default'])
         values.setdefault('infer_windows', False)
@@ -208,7 +199,7 @@ class LASerReconstruct(_ProjectStep, LASerMesh):
             'mesh', tiles, tiles_folder=tiles['tiles'].name,
             method='NKSR' if gpu else 'Poisson', device='cuda' if gpu else 'cpu',
             triangle_budget=settings['triangle_budget'], max_gap=settings['max_gap_m'],
-            vegetation=settings['vegetation'], lods=settings['generate_lods'],
+            vegetation=settings['vegetation'], lods=False,
             object_spacing=settings['object_spacing_m'], building_mode=settings['building_mode'],
             refine_facades=settings['refine_facades'], infer_windows=settings['infer_windows'],
             clean_objects=settings['clean_objects']))
@@ -228,11 +219,16 @@ class LASerTexture(_ProjectStep, LASerBake):
 
 
 class LASerSave(_ProjectStep, LASerExport):
+    TITLE = 'LASer · Assemble Blender scene'
+    DESCRIPTION = 'Save one Blender file with packed textures and inspection data.'
+    RETURN_TYPES = ('STRING', 'STRING')
+    RETURN_NAMES = ('scene_path', 'report')
     GROUP = 'export'
     PREVIOUS = 'textured_scene'
 
     def run(self, textured_scene, settings, revision=0):
-        return LASerExport.run(self, textured_scene, **settings)
+        return LASerExport.run(self, textured_scene, settings['output_folder'],
+                               blender_texture_budget_mib=settings['blender_texture_budget_mib'])
 
 
 PROJECT_NODES = (LASerInputs, LASerCheck, LASerInspect, LASerClassify, LASerReconstruct, LASerTexture, LASerSave)

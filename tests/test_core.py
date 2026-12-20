@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from campus_core import tile_indices, spatial_sample, laser_classes, similarity, project, raster_surface, obj_export
+from campus_core import tile_indices, spatial_sample, laser_classes, similarity, project, raster_surface
 from worker import clusters
 from registered_photos import PhotoProjector
 from PIL import Image
@@ -25,8 +25,6 @@ class TestCore(unittest.TestCase):
         verts=np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0]],float); faces=np.array([[0,1,2],[0,2,3]])
         pos,valid=raster_surface(verts,faces,verts[:,:2],16)
         self.assertTrue(valid.all()); np.testing.assert_allclose(pos[0,0],[.03125,.96875,0])
-        with tempfile.TemporaryDirectory() as d:
-            path=Path(d)/'asset.obj'; obj_export(path,verts,faces,verts[:,:2],'asset.png'); self.assertIn('f 1/1 2/2 3/3',path.read_text()); self.assertTrue(path.with_suffix('.mtl').exists())
     def test_ortho_top_mask(self):
         from orthophoto import top_surface_mask
         points=np.array([[0,0,5],[0,0,0],[1,0,3]],float)
@@ -61,24 +59,13 @@ class TestCore(unittest.TestCase):
 
     def test_workflow_inputs(self):
         from comfy_loader import node
-        from scene_export import MODES
-        self.assertEqual(node.OUTPUT_MODES, list(MODES))
-        for stem in ('campus_rebuild', 'laser_compact'):
-            wf = json.loads((ROOT / f'workflows/{stem}.json').read_text())['nodes'][0]
-            api = json.loads((ROOT / f'workflows/{stem}_api.json').read_text())['1']
-            cls = node.NODE_CLASS_MAPPINGS[api['class_type']]
-            fields = cls.INPUT_TYPES()
-            self.assertTrue(cls.OUTPUT_NODE)
-            self.assertEqual(wf['type'], api['class_type'])
-            self.assertEqual(list(api['inputs']), list(fields['required']) + list(fields.get('optional', {})))
-            self.assertEqual(wf['widgets_values'], list(api['inputs'].values()))
-            self.assertEqual([o['name'] for o in wf['outputs']], list(cls.RETURN_NAMES))
-            self.assertEqual(api['inputs']['output_mode'], 'scene-glb')
-            self.assertEqual(api['inputs']['method'], 'Poisson')
-            if stem == 'campus_rebuild':
-                self.assertEqual(api['inputs']['worker_mode'], 'native')
-                self.assertEqual(api['inputs']['device'], 'cpu')
-            self.assertFalse(api['inputs'].get('orthophoto_geotiff'))
-            self.assertFalse(api['inputs'].get('preview_tiles'))
+        files = sorted((ROOT/'workflows').glob('*_api.json'))
+        self.assertEqual([f.name for f in files], ['laser_city_api.json', 'laser_scene_api.json'])
+        for path in files:
+            graph = json.loads(path.read_text(encoding='utf-8'))
+            output, = [entry for entry in graph.values() if entry['class_type'] == 'LASerSave']
+            self.assertEqual(node.NODE_CLASS_MAPPINGS[output['class_type']].RETURN_NAMES, ('scene_path', 'report'))
+            for entry in graph.values():
+                self.assertFalse({'output_mode', 'generate_lods', 'worker_python'} & entry['inputs'].keys())
 
 if __name__=='__main__': unittest.main()

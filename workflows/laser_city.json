@@ -5,14 +5,14 @@
     {
       "id": 1,
       "type": "LASerCityInputs",
-      "title": "00   City project    /    Aerial LAS + LAZ",
+      "title": "00   Aerial scan & quality",
       "pos": [
         30,
         65
       ],
       "size": [
-        410,
-        785
+        465,
+        410
       ],
       "flags": {},
       "order": 0,
@@ -84,23 +84,8 @@
         "",
         "",
         "",
-        "scene-blend",
-        "LASer_City",
-        0,
-        0.7,
-        55,
-        0.48,
-        0.075,
-        180000,
-        0.65,
-        "4096",
-        true,
-        3072,
-        30,
-        2,
-        400000,
-        "Auto (CUDA / CPU)",
-        ""
+        "Detailed",
+        "LASer_City"
       ],
       "color": "#174843",
       "bgcolor": "#12332f"
@@ -436,8 +421,8 @@
         1060
       ],
       "size": [
-        460,
-        155
+        490,
+        190
       ],
       "flags": {},
       "order": 8,
@@ -649,7 +634,7 @@
     {
       "id": 8,
       "type": "LASerSave",
-      "title": "07   Assemble scene",
+      "title": "07   Pack Blender scene",
       "pos": [
         1533,
         1960
@@ -675,27 +660,15 @@
       ],
       "outputs": [
         {
-          "name": "manifest_path",
+          "name": "scene_path",
           "type": "STRING",
           "slot_index": 0,
           "links": null
         },
         {
-          "name": "output_directory",
-          "type": "STRING",
-          "slot_index": 1,
-          "links": null
-        },
-        {
-          "name": "scene_path",
-          "type": "STRING",
-          "slot_index": 2,
-          "links": null
-        },
-        {
           "name": "report",
           "type": "STRING",
-          "slot_index": 3,
+          "slot_index": 1,
           "links": [
             20
           ]
@@ -753,11 +726,11 @@
       "title": "Start here",
       "pos": [
         30,
-        935
+        535
       ],
       "size": [
-        410,
-        196
+        455,
+        240
       ],
       "flags": {},
       "order": 15,
@@ -766,7 +739,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Select a LAS or LAZ file with nearby ground. Leave imagery blank if unavailable. Start with a small area and 1024 px textures.\n\nUse the full crop before judging buildings. Preview tiles can cut them at the edge. For a car recording, load laser_scene.json."
+        "Start with Detailed and select an aerial LAS or LAZ including the ground around the building. Imagery and the CRS override are optional.\n\nMaximum increases sampling and texture resolution. Use it for dense crops.\n\nFor mobile scans use laser_scene.json."
       ],
       "color": "#354152",
       "bgcolor": "#1d2834"
@@ -814,7 +787,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Only connected, closed objects with scan support and contact with approved terrain reach the final scene. Terrain and roads are open surfaces.\n\nCheck the reasons here before lowering a threshold. The manifest lists exclusions."
+        "Keep connected solids that meet accepted terrain. Read the report for the reasons behind exclusions.\n\nOpen LASer manifest.json in the Blender Text Editor. Find classes.png in the Image Editor."
       ],
       "color": "#354152",
       "bgcolor": "#1d2834"
@@ -1000,7 +973,7 @@
     [
       20,
       8,
-      3,
+      1,
       15,
       0,
       "STRING"

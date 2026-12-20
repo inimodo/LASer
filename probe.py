@@ -27,10 +27,14 @@ if a.require_ai and 'torch' not in failed:
     else: failed.append('CUDA')
 if not failed and not a.geometry and not a.require_ai:
     from scene_export import find_blender
-    print('Blender:', find_blender() or 'not detected (GLB available)')
+    print('Blender:', find_blender() or 'not detected (install Blender before saving a scene)')
     from acceleration import TextureRasterizer
     from campus_core import cpu_threads
     atlas = TextureRasterizer('Auto')
     print('Available CPU threads:', cpu_threads())
     print('Atlas device:', atlas.name, atlas.reason)
+    from parallel_work import cuda_cards
+    for ordinal, count in cuda_cards('Auto'):
+        import warp as wp
+        print(f'Baking device {ordinal}: {wp.get_device(f"cuda:{ordinal}").name} ({count} SMs)')
 if failed: sys.exit('Missing or incompatible: '+', '.join(failed))

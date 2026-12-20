@@ -2,7 +2,7 @@
 
 ## Project
 
-LASer is a local LiDAR-to-3D reconstruction pipeline for ComfyUI. It converts LAS/LAZ scans and georeferenced orthophotos into optimized, textured 3D assets for Unreal Engine, Unity and Blender.
+LASer is a local LiDAR-to-3D reconstruction pipeline for ComfyUI. It converts LAS/LAZ scans and ROS1 recordings into a packed Blender scene with optional georeferenced imagery.
 
 ## Working rules
 

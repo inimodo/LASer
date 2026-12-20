@@ -13,7 +13,7 @@ from campus_core import cpu_threads
 
 KINDS = ('unknown', 'building', 'tree', 'shrub', 'vehicle', 'pole', 'street_lamp', 'sign', 'fence')
 LAYERS = ('unknown', 'ground', 'structure', 'vegetation', 'street_object')
-MODEL = 'LASer synthetic neighborhood and instance MLP v1'
+MODEL = 'LASer synthetic neighborhood and instance MLP v2'
 
 
 class Classifier:
@@ -183,8 +183,8 @@ def patch_model():
     return Classifier(np.vstack(x), y)
 
 
-@lru_cache(maxsize=1)
-def instance_model():
+@lru_cache(maxsize=2)
+def instance_model(*, extended=True):
     rng = np.random.default_rng(760)
     samples, labels = [], []
     for index, kind in enumerate(KINDS):
@@ -192,6 +192,20 @@ def instance_model():
             p = _training_shape(kind, rng, rng.integers(80, 650))
             samples.append(shape_features(p, rng.normal(0, .065)))
             labels.append(index)
+    if not extended:
+        return Classifier(np.array(samples), labels)
+    # Include longer vehicles, narrow two-wheelers, low posts and campus
+    # buildings outside the dimensions of the original house/car examples.
+    for kind, extent, count in [
+            ('vehicle', (12., 2.55, 3.2), 80), ('vehicle', (6., 2., 2.4), 50),
+            ('vehicle', (2.1, .74, 1.25), 80), ('pole', (.22, .22, 1.1), 35),
+            ('building', (79., 38., 22.), 85)]:
+        for _ in range(count):
+            p = _training_shape(kind, rng, rng.integers(100, 550))
+            p -= p.min(0)
+            p *= np.array(extent)*rng.uniform(.8, 1.2, 3)/np.maximum(.01, np.ptp(p, axis=0))
+            samples.append(shape_features(p, rng.normal(-.11, .05)))
+            labels.append(KINDS.index(kind))
     return Classifier(np.array(samples), labels)
 
 
@@ -212,14 +226,20 @@ def _grade(xyz, known):
     return ground[tuple(cells.T)]
 
 
-def classify(xyz, codes):
+def classify(xyz, codes, grade_index=None):
     """Separate semantic layers. LAS labels are evidence, never automatic admission."""
     from instances import classify_drone
     if len(xyz) < 40:
         return np.zeros(len(xyz), np.uint8), np.empty((0, 2), np.int32)
     compatible = np.isin(codes, [0, 1, 2, 3, 4, 5, 6, 11, 15])
     known = np.isin(codes, [2, 11])
-    height = xyz[:, 2]-_grade(xyz, known)
+    grade = _grade(xyz, known)
+    reference = None
+    if grade_index is not None and known.sum() < 20:
+        adjusted = grade_index.correct(xyz, grade)
+        if adjusted is not grade:
+            grade = reference = adjusted
+    height = xyz[:, 2]-grade
     model = patch_model()
     scores = np.zeros((len(xyz), len(LAYERS)), np.float32)
     flat = np.zeros(len(xyz), bool)
@@ -235,7 +255,7 @@ def classify(xyz, codes):
     # Consensus on the road suppresses the low courses of walls and isolated mislabels.
     surface = (abs(height) < .24) & (known | ((scores[:, 1] > .55) & (codes <= 1)))
     prior = surface.astype(np.uint8)
-    hints, links = classify_drone(xyz, prior, street=False)
+    hints, links = classify_drone(xyz, prior, street=False, reference=reference)
     layer = np.zeros(len(xyz), np.uint8)
     layer[surface] = 1
     above = compatible & ~surface & (height > .12)
@@ -288,6 +308,10 @@ def classify(xyz, codes):
         targets = tops[j]
         use = (d > .26) & (d < 1.65) & (xyz[sides, 2]+.32 < xyz[targets, 2])
         links = np.vstack((links, np.c_[sides[use], targets[use]])).astype(np.int32)
+    from city_roofs import attach_walls
+    stacked = attach_walls(xyz, height, layer, flat, scatter, above)
+    if len(stacked):
+        links = np.vstack((links, stacked))
     return layer, links
 
 

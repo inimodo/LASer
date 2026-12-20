@@ -76,3 +76,16 @@ def describe(plan):
     return (f'Blender textures including mipmaps (estimate): '
             f'{plan["estimated_original_bytes"]/MIB:.1f} -> {plan["estimated_texture_bytes"]/MIB:.1f} MiB. '
             f'{plan["resized"]} of {plan["texture_count"]} resized. Opens in Solid mode.')
+
+
+def record_textures(info, plan, records):
+    info['blend_from_local_xyz'] = ['x', 'y', 'z']
+    info['blend_textures'] = plan
+    info['blend_viewport'] = 'Solid with vertex colors'
+    packed = {}
+    for record in records:
+        edge = min(max(record['size']), image_limit(plan, record))
+        for obj in record['objects']:
+            packed[obj['name']] = edge
+    for asset in info['assets']:
+        asset['blender_texture_size'] = packed[asset['name']]

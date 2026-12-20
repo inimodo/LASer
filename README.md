@@ -1,29 +1,27 @@
 <img src="docs/laser.png" alt="LASer" width="216">
 
-**Windows 11 x64 · LiDAR to textured 3D scenes.** Processing stays local. Orthophotos are optional.
+**Windows 11 x64 · LiDAR to one packed Blender scene.** Processing stays local. Orthophotos are optional.
 
 ### Install or update
 
-1. Install standard **[Python 3.15.3 x64](https://www.python.org/downloads/release/python-3153/)** or run `py install 3.15.3` with Python Install Manager.
-2. Place the whole repository in `ComfyUI\custom_nodes\LASer` or a writable standalone folder. Run **`setup_windows.cmd`** and wait for **Ready**. ComfyUI keeps its own Python.
-3. For ECW, see [reader setup and licensing](docs/guide.md#ecw-and-geotiff-folders). Restart ComfyUI and load a fresh graph. Saved workflows retain their old processing.
+1. Install **[Python 3.15.3 x64](https://www.python.org/downloads/release/python-3153/)** and **[Blender 4.x or 5.x](https://www.blender.org/download/)**. For a portable Blender install, set `LASER_BLENDER` to the full path of `blender.exe`.
+2. Put the repository in `ComfyUI\custom_nodes\LASer` or a writable standalone folder. Run **`setup_windows.cmd`** and wait for **Ready**. ComfyUI keeps its own Python.
+3. Restart ComfyUI and **load a fresh workflow**. Old graphs and format arguments have been retired. For ECW, see [reader setup and licensing](docs/guide.md#ecw-and-geotiff-folders).
 
 ### Aerial LAS or LAZ
 
-Open **[laser_city.json](workflows/laser_city.json)**. In **00**, set `scan_path` to a metric scan with complete roofs and nearby ground. Leave `orthophotos` blank or select an ECW or GeoTIFF folder. Keep `preview_tiles=0` for the whole crop.
+Open **[laser_city.json](workflows/laser_city.json)**. In **00**, select a metric scan with complete roofs and nearby ground. Start with **Detailed**. Try **Maximum** on a dense crop for finer sampling and textures up to 8192 px. Leave the imagery fields blank unless you have aligned photos.
 
-1. Check **03** for local AI classifications and individual objects. **04** fits dense surfaces to each object. Window recesses and ledges need side returns. Hidden walls and bases are estimates.
-2. **05** excludes uncertain, open, detached and unsupported objects. Ground and roads are open surfaces. Review the class map before baking.
-3. **07** shows the scene path. Check `classes.png` and `manifest.json` for accepted classes, confidence and exclusions. [Settings and limits](docs/guide.md#city-ai)
+Check **03** for classified objects, **04** for measured wall coverage and **05** for accepted models and exclusion reasons. Run **07** to save. Windows and cornices need side returns. Hidden surfaces are estimates.
 
 ### Mobile LAS or ROS1 bag
 
-Open **[laser_scene.json](workflows/laser_scene.json)** for the original workflow. Select **Street LiDAR** for mobile LAS. For [car recordings](docs/guide.md#car-scans) start with `bag_frame_limit=30`, then use `0` for all frames. Set `bag_metadata` to the matching Ouster JSON for raw packets.
+Open **[laser_scene.json](workflows/laser_scene.json)**. For a drive, start with `bag_frame_limit=30`, then use `0` for all frames. Set `bag_metadata` to the matching Ouster JSON for raw packets. [Motion and calibration](docs/guide.md#car-scans)
 
-### Output
+### In Blender
 
-Choose `scene-blend` for a packed **Blender 4.x or 5.x** file, `scene-unity` for a Unity Built-in project, or [GLB, OBJ and tile modes](docs/guide.md#output-choices). GLB has a 4 GiB limit. [Blender memory and recovery](docs/guide.md#blender-memory-and-recovery)
+Open **`scene.blend`**. Expand Buildings, Plants, Vehicles, Terrain or Street furniture in the Outliner. Subcategories are shape estimates. Find **LASer manifest.json** in the Text Editor and the aerial **classes.png** in the Image Editor. The scene opens in Solid mode. Use Material Preview to see packed textures.
 
-**PowerShell** · `.\run_windows.cmd --city "C:\Scans\site.las" scene-blend`
+**Without ComfyUI** · Drag a file onto `run_windows.cmd` or run `.\run_windows.cmd "C:\Scans\site.las"` in PowerShell.
 
-[Windows guide, debugging, GPU and licenses](docs/guide.md) · [Test status](PROGRESS.md)
+[Windows guide, GPUs and troubleshooting](docs/guide.md) · [Test status](PROGRESS.md)

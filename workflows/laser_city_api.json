@@ -6,23 +6,8 @@
       "orthophotos": "",
       "lidar_crs_override": "",
       "registered_photo_manifest": "",
-      "output_mode": "scene-blend",
-      "output_folder": "LASer_City",
-      "preview_tiles": 0,
-      "confidence": 0.7,
-      "min_samples": 55,
-      "object_spacing_m": 0.48,
-      "voxel_m": 0.075,
-      "triangle_budget": 180000,
-      "min_scan_support": 0.65,
-      "texture_size": "4096",
-      "adaptive_textures": true,
-      "blender_texture_budget_mib": 3072,
-      "tile_size_m": 30,
-      "overlap_m": 2,
-      "max_points_per_tile": 400000,
-      "acceleration": "Auto (CUDA / CPU)",
-      "worker_python": ""
+      "quality": "Detailed",
+      "output_folder": "LASer_City"
     }
   },
   "2": {
@@ -178,7 +163,7 @@
     "inputs": {
       "source": [
         "8",
-        3
+        1
       ]
     }
   }

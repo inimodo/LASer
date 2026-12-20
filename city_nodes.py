@@ -3,6 +3,7 @@ from pathlib import Path
 
 from .project_nodes import (LASerInputs, LASerInspect, LASerClassify, _ProjectStep,
                             option_type, fingerprints, BAG_FIELDS)
+from .city_settings import QUALITY
 from .workflow_nodes import LASerRuntime, _stage, _path
 
 
@@ -19,32 +20,18 @@ class LASerCityInputs:
         'quality': ('min_scan_support',),
         'textures': ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest', 'texture_size',
                      'adaptive_textures', 'acceleration'),
-        'export': ('output_mode', 'output_folder', 'blender_texture_budget_mib'),
+        'export': ('output_folder', 'blender_texture_budget_mib'),
     }
     RETURN_NAMES = tuple(GROUPS)
     RETURN_TYPES = tuple(map(option_type, GROUPS))
 
     @classmethod
     def INPUT_TYPES(cls):
-        spec = LASerInputs.INPUT_TYPES()
-        existing = {**spec['required'], **spec['optional']}
         return {'required': {
             'scan_path': ('STRING', {'default': 'C:/Scans/site.las', 'tooltip': 'Aerial LAS or LAZ with nearby ground.'}),
-            **{key: existing[key] for key in ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest',
-                                               'output_mode', 'output_folder', 'preview_tiles')},
-            'confidence': ('FLOAT', {'default': .70, 'min': .5, 'max': .99, 'step': .01,
-                                     'tooltip': 'Minimum instance class score. Higher excludes more ambiguous objects.'}),
-            'min_samples': ('INT', {'default': 55, 'min': 30, 'max': 2000, 'control_after_generate': False}),
-            'object_spacing_m': ('FLOAT', {'default': .48, 'min': .2, 'max': 1.5, 'step': .02,
-                                          'tooltip': 'Cell width for separating nearby objects.'}),
-            'voxel_m': ('FLOAT', {'default': .075, 'min': .04, 'max': .25, 'step': .005}),
-            'triangle_budget': ('INT', {'default': 180000, 'min': 10000, 'max': 500000, 'step': 10000,
-                                        'tooltip': 'Per model. Dense measured surfaces receive more triangles.'}),
-            'min_scan_support': ('FLOAT', {'default': .65, 'min': .5, 'max': 1., 'step': .01,
-                                           'tooltip': 'Minimum fraction of returns near the fitted mesh.'}),
-            **{key: existing[key] for key in ('texture_size', 'adaptive_textures', 'blender_texture_budget_mib',
-                                               'tile_size_m', 'overlap_m', 'max_points_per_tile',
-                                               'acceleration', 'worker_python')},
+            **{k: LASerInputs.FIELDS[k] for k in ('orthophotos', 'lidar_crs_override', 'registered_photo_manifest')},
+            'quality': (list(QUALITY), {'tooltip': 'Detailed for a city, Maximum for a dense crop, Preview for a faster pass.'}),
+            'output_folder': ('STRING', {'default': 'LASer_City'}),
         }}
 
     @classmethod
@@ -52,6 +39,10 @@ class LASerCityInputs:
         return fingerprints(scan_path, orthophotos, registered_photo_manifest)
 
     def run(self, **values):
+        values = dict(worker_python='', tile_size_m=30, overlap_m=3, preview_tiles=0,
+                      object_spacing_m=.48, confidence=.70, min_samples=55, min_scan_support=.65,
+                      adaptive_textures=True, acceleration='Auto (CUDA / CPU)',
+                      blender_texture_budget_mib=4096) | QUALITY[values['quality']] | values
         stamps = self.IS_CHANGED(**values)
         settings = {group: {field: values[field] for field in fields} for group, fields in self.GROUPS.items()}
         settings['city_source'].update(scan_stamp=stamps[0], image_stamp=stamps[1])

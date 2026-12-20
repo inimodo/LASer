@@ -22,11 +22,9 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(len(links), 17)
         self.assertEqual(API['13']['class_type'], 'LASerInputs')
         values = API['13']['inputs']
-        self.assertEqual(values['output_mode'], 'scene-blend')
-        self.assertEqual(values['building_mode'], 'Scan-guided walls')
-        self.assertEqual(values['texture_size'], '4096')
-        self.assertIn('8192', node.NODE_CLASS_MAPPINGS['LASerInputs'].FIELDS['texture_size'][0])
-        self.assertEqual(values['acceleration'], 'Auto (CUDA / CPU)')
+        self.assertEqual(len(values), 9)
+        self.assertIn('bag_metadata', values)
+        self.assertNotIn('output_mode', values)
         for i in range(1, 7):
             self.assertEqual(API[str(i)]['inputs']['settings'], ['13', i-1])
             self.assertEqual(nodes[str(i)]['widgets_values'], [0])
@@ -61,7 +59,7 @@ class TestGraph(unittest.TestCase):
                   patch.object(node.bridge, 'os', types.SimpleNamespace(name='nt')),
                   patch.object(node.bridge.subprocess, 'run', return_value=failure) as call):
                 with self.assertRaisesRegex(RuntimeError, '(?s)Ubuntu unavailable.*Poisson.*wsl -l -v'):
-                    node.LASerScene().run(td, 'scene-blend', 'NKSR', '')
+                    node.bridge.interpreter('', 'Ubuntu')
                 self.assertEqual(call.call_args.args[0], ['wsl.exe', '-d', 'Ubuntu', '--exec', 'printenv', 'HOME'])
                 log = Path(td) / 'runtime.log'
                 log.write_text('Python: 3.15.3 test-worker\n', encoding='utf-8')
@@ -73,7 +71,7 @@ class TestGraph(unittest.TestCase):
 
     def test_blender_budget_only_affects_export(self):
         params = dict(API['13']['inputs'])
-        self.assertEqual(params.pop('blender_texture_budget_mib'), 3072)
+        self.assertNotIn('blender_texture_budget_mib', params)
         inputs = node.project_nodes.LASerInputs()
         old_prompt = inputs.run(**params)
         self.assertEqual(old_prompt[-1]['blender_texture_budget_mib'], 3072)
@@ -95,7 +93,7 @@ class TestGraph(unittest.TestCase):
             self.assertEqual([a != b for a, b in zip(first, second)], [False, True, False, False, True, False])
 
     def test_scan_fingerprint(self):
-        cls = node.NODE_CLASS_MAPPINGS['LASerScan']
+        cls = node.workflow_nodes.LASerScan
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / 'test.LAS'
             path.write_bytes(b'old')
@@ -124,7 +122,7 @@ class TestGraph(unittest.TestCase):
             legacy = editor.run(**{k: v for k, v in params.items()
                                    if not k.startswith('bag_') and k != 'refine_facades'})
             self.assertEqual(legacy[1]['bag_frame_limit'], 0)
-            self.assertFalse(legacy[3]['refine_facades'])
+            self.assertTrue(legacy[3]['refine_facades'])
             self.assertEqual(legacy[4]['bag_shading'], 'Filtered intensity')
 
     def test_stages_can_fail_retry_and_reexport(self):
@@ -143,7 +141,7 @@ class TestGraph(unittest.TestCase):
             scan.write(source)
             inputs = node.project_nodes.LASerInputs()
             settings = dict(API['13']['inputs'], worker_python=sys.executable, scan_path=f'"{source}"',
-                            acceleration='CPU', texture_size='256', generate_lods=True)
+                            acceleration='CPU', texture_size='256', segmentation='LAS + drone inference')
             instances = {k: node.NODE_CLASS_MAPPINGS[v['class_type']]() for k, v in API.items()
                          if v['class_type'] != 'PreviewAny'}
             results = {}
@@ -170,26 +168,25 @@ class TestGraph(unittest.TestCase):
                 tiles = run(3)
                 self.assertIn('Terrain: 144', tiles['result'][1])
                 self.assertIn('images', tiles['ui'])
-                run(4, generate_lods=True)
+                run(4)
                 with self.assertRaisesRegex(RuntimeError, '(?s)bake failed.*CRS.*Log:'):
                     run(5, orthophotos='missing.tif')
                 baked = run(5, texture_size='256')
                 self.assertIn('images', baked['ui'])
-                manifest, folder, scene, report = run(6, output_mode='scene-glb')['result']
-                data = json.loads(Path(manifest).read_text())
-                self.assertEqual(data['status'], 'complete')
-                self.assertEqual(data['assets'][0]['reconstruction'], 'Delaunay')
-                self.assertEqual(data['tiles_without_mesh'], [])
-                self.assertEqual(len(data['assets'][0]['lods']), 2)
-                self.assertEqual(len(trimesh.load_scene(scene).geometry), 1)
-                for i in range(1, 6):
-                    run(i, output_mode='scene-unity')
-                _, folder2, scene2, _ = run(6, output_mode='scene-unity')['result']
-                self.assertNotEqual(folder, folder2)
-                self.assertTrue(Path(scene2).is_file() and Path(scene).is_file())
+                with patch.object(node.workflow_nodes, '_stage') as export:
+                    for folder in ('initial', 'retry'):
+                        config = inputs.run(**(settings | {'output_folder': folder}))
+                        instances['6'].run(results['5'][0], config[-1])
+                        self.assertEqual(export.call_args.args[0], 'export')
+                        self.assertEqual(Path(export.call_args.kwargs['output']).parent, root/'out'/folder)
+                        self.assertNotIn('mode', export.call_args.kwargs)
+                    self.assertEqual(export.call_count, 2)
+                    export.reset_mock()
+                del export
                 self.assertEqual(len(list((root / 'temp' / 'laser').glob('mesh-*.log'))), 1)
             instances.clear()
             results.clear()
             del tiles, baked
+            import gc
+            gc.collect()
             self.assertFalse(any(p.is_dir() for p in (root / 'temp' / 'laser').iterdir()))
-            self.assertTrue(Path(scene2).is_file())

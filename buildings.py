@@ -231,13 +231,29 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     roof = _roof_samples(points, voxel, guided, dense=field is not None)
     if roof is None:
         return None
+    if field is not None:
+        # Keep the full set of wall samples. Only decimate the upper sheet
+        # when roof + mirrored floor would consume the wall allocation.
+        original = roof
+        spacing = max(.055, voxel)
+        quota = max(500, budget//8)
+        while len(roof) > quota:
+            spacing *= max(1.2, np.sqrt(len(roof)/quota))
+            cells = np.floor(original[:, :2]/spacing).astype(np.int64)
+            _, keep = np.unique(cells, axis=0, return_index=True)
+            roof = original[keep]
     if guided and clean:
         from cleanup import stabilize_roof
         stabilize_roof(roof, voxel)
-    result = _roof_triangles(roof, voxel, guided=guided, ground=ground)
+    # The edge test must follow the actual XY grid. Using the original
+    # fine voxel here can split a continuous roof at a steep level change.
+    grid = spacing if field is not None else voxel
+    result = _roof_triangles(roof, grid, guided=guided, ground=ground)
     if result is None:
         return None
     faces, area, roof_stats = result
+    if field is not None:
+        roof_stats.update(roof_grid_m=round(float(spacing), 4))
     used, remapped = np.unique(faces.ravel(), return_inverse=True)
     roof, faces = roof[used], remapped.reshape(-1, 3)
     regular = _straighten(roof, faces, area, voxel) if roof_stats["roof_sections"] == 1 else None

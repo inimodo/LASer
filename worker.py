@@ -1,12 +1,8 @@
-"""Local, tiled campus reconstruction: LAS/LAZ/ROS1 bag -> a textured scene or tiled assets.
-Run in a separate Python environment. Windows defaults to Poisson on CPU. NKSR requires a separate AI worker.
-"""
+"""Streaming scan, geometry and texture helpers shared by the workflow stages."""
 from pathlib import Path
-import argparse, json, os, platform, tempfile, gc, uuid
+import tempfile
 import numpy as np
 from campus_core import tile_indices, spatial_sample, laser_classes
-from scene_export import MODES, SceneExporter
-from geometry_session import geometry_session
 
 
 def log(msg): print(msg,flush=True)
@@ -76,7 +72,7 @@ def _las_chunks(paths):
                 yield pts, cl, rgb, rgb_valid
 
 
-def load_tiles(source, spool, tile_size, voxel, max_points, *, cache=None, metadata=None, options=None):
+def load_tiles(source, spool, tile_size, voxel, max_points, *, cache=None, metadata=None, options=None, grade_index=None):
     info = metadata if metadata is not None else {}
     cache = cache or spool
     if 'rosbag' not in info:
@@ -94,6 +90,8 @@ def load_tiles(source, spool, tile_size, voxel, max_points, *, cache=None, metad
         pts = pts-origin
         keep=np.isfinite(pts).all(1)&~np.isin(cl,[7,18]); count+=int(keep.sum())
         pts,cl,rgb,rgb_valid=pts[keep],cl[keep],rgb[keep],rgb_valid[keep]
+        if grade_index is not None:
+            grade_index.add(pts, cl)
         ij=tile_indices(pts,tile_size)
         unique, inv=np.unique(ij,axis=0,return_inverse=True)
         order=np.argsort(inv); bounds=np.r_[0,np.cumsum(np.bincount(inv,minlength=len(unique)))]
@@ -237,12 +235,6 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
                                       cuda_color_texels=sum(tree.cuda_hits for _, tree, _, _ in sources))
 
 
-def atlas_export(exporter, base, geometry, *args, lod=False):
-    image, stats = bake_texture(geometry, *args)
-    files = exporter.add(base, *geometry, image, lod=lod)
-    return {**files, **stats}
-
-
 def mesh_parts(args, key, q, labels, build, manifest):
     """Yield named UV meshes and indices of their measured support points."""
     groups=[(0,'unclassified'),(1,'terrain'),(2,'building'),(3,'vegetation'),(4,'prop')]
@@ -290,114 +282,6 @@ def check_coverage(keys, manifest):
 
 
 
-def main(args):
-    if not args.scan.strip():
-        raise ValueError('Provide a LAS/LAZ file, ROS1 bag or scan directory')
-    source = Path(args.scan).expanduser().resolve()
-    out = (Path(args.output).expanduser().resolve() if args.output else
-           Path.cwd() / 'output' / f'run_{uuid.uuid4().hex[:8]}')
-    log(f'Output: {out}')
-    log(f'Non-terrain reconstruction: {args.method} ({args.device if args.method == "NKSR" else "CPU, conventional"})')
-    if not source.exists(): raise FileNotFoundError(source)
-    scan_paths(source)
-    if not 0<=args.overlap<args.tile_size/2: raise ValueError('Overlap must be nonnegative and below half the tile size')
-    if args.preview_tiles < 0: raise ValueError('Preview tile count must be zero (all) or positive')
-    if out.exists() and any(out.iterdir()): raise ValueError('Output directory must be empty (prevents overwriting existing assets)')
-    out.mkdir(parents=True,exist_ok=True)
-    manifest={'status':'running','output_mode':args.output_mode,'scenes':{},'assets':[],'warnings':[],'vegetation_instances':[]}
-    def save():
-        tmp=out/'manifest.tmp'; tmp.write_text(json.dumps(manifest,indent=2)); tmp.replace(out/'manifest.json')
-    save()
-    projector=None; ortho=None
-    try:
-        if args.photos:
-            from registered_photos import PhotoProjector
-            projector=PhotoProjector(args.photos)
-        with (tempfile.TemporaryDirectory(prefix='campus-spool-', dir=out) as directory,
-              SceneExporter(out, Path(directory), args.output_mode) as exporter,
-              geometry_session(args, Path(directory)) as build):
-            manifest['worker_python'] = platform.python_version()
-            spool = Path(directory)
-            options = {k: v for k, v in vars(args).items() if k.startswith('bag_')}
-            origin, keys, count, has_rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel,
-                                                           args.max_points, metadata=manifest, options=options)
-            if 'rosbag' in manifest:
-                poses = manifest['rosbag']['poses']
-                (spool/poses).replace(out/poses)
-                if manifest['rosbag']['alignment'] == 'Estimate motion (ICP)':
-                    manifest['warnings'].append('Estimated ICP trajectory in first-scan coordinates. Drift is possible.')
-            color_source = manifest.get('rosbag', {}).get('color_source', 'LAS RGB')
-            if args.orthophoto:
-                from orthophoto import OrthophotoProjector
-                ortho=OrthophotoProjector(args.orthophoto,args.lidar_crs or crs)
-            manifest.update(origin_lidar_xyz=origin.tolist(),crs=args.lidar_crs or crs,units='metres',obj_axes='Z-up',glb_axes='Y-up',input_points=count,tile_count=len(keys),method=args.method,texture_source=('registered_photos+orthophoto' if projector and ortho else 'registered_photos' if projector else 'orthophoto' if ortho else color_source if has_rgb else 'neutral_gray'))
-            if not has_rgb and projector is None and ortho is None: manifest['warnings'].append('No registered photographs or LiDAR RGB: textures are neutral gray, not real appearance.')
-            if ortho and not has_rgb and not projector: manifest['warnings'].append('Orthophoto only: steep facades and uncovered areas use neutral gray. Ground-level photographs or LAS RGB are required for true facade textures.')
-            if args.preview_tiles: keys=keys[:args.preview_tiles]
-            manifest.update(selected_tile_count=len(keys), vegetation=args.vegetation,
-                            glb_from_local_xyz=['x', 'z', '-y'])
-            for number,key in enumerate(keys,1):
-                log(f'Tile {number}/{len(keys)}: {key}')
-                q,rgb,cl,rv=get_tile(spool,key,args.tile_size,args.overlap,args.voxel,args.max_points)
-                if len(q)<50: continue
-                labels=laser_classes(cl) if args.segmentation!='none' else np.zeros(len(cl),np.uint8)
-                if args.segmentation=='RandLA-Net':
-                    from segmentation import classify_external
-                    labels=classify_external(q,rgb,rv,labels,args.seg_python,args.seg_config,args.seg_checkpoint,spool)
-                for stem, name, ix, levels in mesh_parts(args, key, q, labels, build, manifest):
-                    base = out / stem
-                    pts = q[ix]
-                    support = (pts, rgb[ix], rv[ix], origin)
-                    projection = (projector, q, ortho, max(args.max_gap, args.voxel * 4))
-                    stat = atlas_export(exporter, base, levels.pop(0), *support, args.texture_size, *projection)
-                    entry = {'name': stem, 'class': name, 'tile': list(key),
-                             'reconstruction': 'Delaunay' if name == 'terrain' else args.method,
-                             **stat, 'lods': []}
-                    for lod, geometry in levels.items():
-                        b = out / f'{stem}_LOD{lod}'
-                        resolution = max(256, args.texture_size // (2 ** lod))
-                        stat2 = atlas_export(exporter, b, geometry, *support, resolution, *projection, lod=True)
-                        entry['lods'].append({'level':lod, **stat2})
-                    manifest['assets'].append(entry); save(); log(f'  {stem} : {stat["triangles"]:,} triangles')
-                    del levels; gc.collect()
-            check_coverage(keys, manifest)
-            if ortho:
-                manifest['orthophotos'] = ortho.report()
-                if not ortho.used:
-                    manifest['warnings'].append('No valid orthophoto texels. Check scan alignment and raster coverage.')
-            manifest['scenes'] = exporter.finish()
-            if 'unity' in manifest['scenes']:
-                manifest['unity_from_local_xyz'] = ['x', 'z', 'y']
-            if 'blend' in manifest['scenes']:
-                exporter.record_blender(manifest)
-            for scene in manifest['scenes'].values():
-                log(f'Scene: {out / scene}')
-        manifest['status']='complete'; save(); log(f'Finished: {len(manifest["assets"])} assets in {out}')
-    except BaseException as e:
-        manifest.update(status='failed',error=str(e)); save(); raise
-    finally:
-        if ortho is not None: ortho.close()
-
-
-def parse():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--scan',required=True); p.add_argument('--output',help='Empty directory (default: output/run_<id>)'); p.add_argument('--photos',default='')
-    p.add_argument('--output-mode', choices=list(MODES), default='scene-glb',
-                   help='GLB (default), OBJ, Blender, Unity, separate tiles, or all GLB/OBJ outputs')
-    p.add_argument('--orthophoto',default=''); p.add_argument('--lidar-crs',default='')
-    p.add_argument('--method', choices=['NKSR', 'Poisson'], default='Poisson' if os.name == 'nt' else 'NKSR')
-    p.add_argument('--device', choices=['cuda', 'cpu'])
-    p.add_argument('--segmentation',choices=['LAS classification','RandLA-Net','none'],default='LAS classification')
-    p.add_argument('--seg-python',default=''); p.add_argument('--seg-config',default=''); p.add_argument('--seg-checkpoint',default='')
-    p.add_argument('--tile-size',type=float,default=30); p.add_argument('--overlap',type=float,default=2); p.add_argument('--voxel',type=float,default=.12)
-    p.add_argument('--max-points',type=int,default=400000); p.add_argument('--triangle-budget',type=int,default=40000); p.add_argument('--max-gap',type=float,default=.7)
-    p.add_argument('--texture-size',type=int,choices=[256,512,1024,2048,4096],default=1024)
-    p.add_argument('--vegetation',choices=['instances','mesh'],default='mesh'); p.add_argument('--preview-tiles',type=int,default=0,help='Limit tiles (default: 0 = full scan)'); p.add_argument('--lods',action='store_true')
-    from rosbag_reader import add_arguments
-    add_arguments(p)
-    args = p.parse_args()
-    if args.device is None:
-        args.device = 'cuda' if args.method == 'NKSR' else 'cpu'
-    return args
-
-if __name__=='__main__': main(parse())
+if __name__ == '__main__':
+    from project_cli import main
+    main()

@@ -103,9 +103,13 @@ def tiles(args, work):
     intensity = IntensityRange() if 'intensity_scale' in scan_info.get('rosbag', {}) else None
     inferred = linked = repaired = roads = 0
     with tempfile.TemporaryDirectory(dir=work) as raw:
+        from city_roofs import GradeIndex
+        grade = GradeIndex() if city else None
         spool = Path(raw)
         origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points,
-                                                    cache=Path(args.scan_folder), metadata=scan_info)
+                                                    cache=Path(args.scan_folder), metadata=scan_info, grade_index=grade)
+        if grade is not None:
+            grade.prepare()
         if not keys:
             raise ValueError('No usable points after removing noise and non-finite coordinates.')
         selected = keys[:args.preview_tiles] if args.preview_tiles else keys
@@ -116,7 +120,7 @@ def tiles(args, work):
             extra = {}
             if city:
                 from city_ai import classify, road_mask
-                labels, links = classify(xyz, cls)
+                labels, links = classify(xyz, cls, grade)
                 extra['road'] = road_mask(xyz, cls, colors, valid, labels == 1)
                 owned = np.all(tile_indices(xyz, args.tile_size) == key, axis=1)
                 inferred += int(np.count_nonzero(owned & (cls <= 1) & (labels != 0)))
@@ -142,8 +146,7 @@ def tiles(args, work):
             np.savez(tile_path(work, key), xyz=xyz, colors=colors, labels=labels, valid=valid,
                      facade_links=links, **extra)
             progress(i, len(selected), f'Tile {key} · {len(xyz):,} samples')
-    info = dict(origin_lidar_xyz=origin.tolist(), crs=crs, units='metres', obj_axes='Z-up',
-                glb_axes='Y-up', glb_from_local_xyz=['x', 'z', '-y'], input_points=count,
+    info = dict(origin_lidar_xyz=origin.tolist(), crs=crs, units='metres', blend_axes='Z-up', input_points=count,
                 tile_count=len(keys), selected_tile_count=len(selected), keys=selected,
                 has_rgb=rgb, tile_size=args.tile_size, voxel=args.voxel, max_points=args.max_points,
                 segmentation=args.segmentation, street_lidar=street, overlap=args.overlap, inferred_samples=inferred,
@@ -197,6 +200,15 @@ def _objects(args, keys, build, work, tmp, info):
     counts = Counter()
     clean = getattr(args, 'clean_objects', False)
     info.update(clean_objects=clean, removed_samples=0, removed_objects=0)
+    if info.get('street_lidar'):
+        from city_quality import GroundIndex
+        from city_models import Incomplete
+        from city_pipeline import street_object
+        ground_index = GroundIndex(work)
+        for surface in info['assets']:
+            if surface['class'] == 'terrain':
+                with np.load(work/(surface['name']+'.npz')) as data:
+                    ground_index.add(surface['name'], surface['tile'], data['verts'])
     for label, tiles, xyz, colors, valid, ground in index.objects(info):
         if clean:
             keep = keep_returns(xyz, ground, label, args.voxel)
@@ -206,6 +218,20 @@ def _objects(args, keys, build, work, tmp, info):
                 continue
             info['removed_samples'] += int((~keep).sum())
             xyz, colors, valid = xyz[keep], colors[keep], valid[keep]
+        if info.get('street_lidar') and label in (3, 4):
+            try:
+                entry, model = street_object(xyz, ground, tiles, ground_index, args.voxel, args.triangle_budget)
+            except Incomplete:
+                info['removed_objects'] += 1
+                info['removed_samples'] += len(xyz)
+                continue
+            kind = entry['class']
+            counts[kind] += 1
+            name = f'{kind}_{counts[kind]:05d}'
+            entry['name'] = name
+            _store_mesh(work, info, entry, {0: model})
+            np.savez(work / (name + '_support.npz'), xyz=xyz, colors=colors, valid=valid)
+            continue
         kind = KINDS[label]
         counts[kind] += 1
         name = f'{kind}_{counts[kind]:05d}'
@@ -290,7 +316,7 @@ def mesh(args, work):
                 from street import smooth_road
                 xyz[labels == 1] = smooth_road(xyz[labels == 1])
             if grouped:
-                labels[labels >= 2] = 255  # separate whole objects below
+                labels[labels != 1] = 255  # only ground here, no anonymous mesh fallback
             for name, kind, ix, levels in mesh_parts(args, key, xyz, labels, build, info):
                 entry = dict(name=name, tile=key, reconstruction='Delaunay' if kind == 'terrain' else args.method)
                 entry['class'] = kind
@@ -369,12 +395,8 @@ def texture_resolution(asset, points, maximum, adaptive):
     return min(limit, 2 ** int(np.ceil(np.log2(max(256., density*extent)))))
 
 
-def bake(args, work):
-    from acceleration import TextureRasterizer
-    atlas = TextureRasterizer(getattr(args, 'acceleration', 'CPU'))
+def bake_batch(args, work, info, atlas, preview=True):
     log('Atlas rasterization: ' + atlas.name)
-    info = read_info(args.mesh_folder)
-    _copy_poses(info, args.mesh_folder, work)
     origin = np.asarray(info['origin_lidar_xyz'])
     info['crs'] = args.lidar_crs or info['crs']
     sources = []
@@ -440,7 +462,7 @@ def bake(args, work):
                                             neutral_uv=asset.get('neutral_uv'))
                 target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
-                if i == 1 and level == 0:
+                if preview and i == 1 and level == 0:
                     image.thumbnail((384, 384))
                     image.save(work / 'preview.png')
                 target.update(stats)
@@ -448,22 +470,38 @@ def bake(args, work):
     finally:
         if ortho is not None:
             info['orthophotos'] = ortho.report()
-            if not ortho.used:
-                info['warnings'].append('No valid orthophoto texels. Check scan alignment and raster coverage.')
             ortho.close()
     info['atlas_device'] = atlas.name
     if atlas.reason:
         info['atlas_cpu_reason'] = atlas.reason
+    return info
+
+
+def bake(args, work):
+    from acceleration import TextureRasterizer
+    from parallel_work import cuda_cards, parallel_bake
+    info = read_info(args.mesh_folder)
+    _copy_poses(info, args.mesh_folder, work)
+    mode = getattr(args, 'acceleration', 'CPU')
+    cards = cuda_cards(mode)
+    if len(cards) >= 2 and len(info['assets']) >= 2:
+        log(f'Baking on {len(cards)} CUDA devices')
+        info = parallel_bake(args, work, info, cards)
+    else:
+        info = bake_batch(args, work, info, TextureRasterizer(mode))
     sizes = sorted({a['texture_size'] for a in info['assets']})
     dimensions = ' / '.join(map(str, sizes))
-    summary = (f'{info["texture_source"]} · {atlas.name}\n{len(info["assets"])} atlases at {dimensions} px\n'
+    summary = (f'{info["texture_source"]} · {info["atlas_device"]}\n{len(info["assets"])} atlases at {dimensions} px\n'
                f'Average ortho coverage: {np.mean([a["orthophoto_coverage"] for a in info["assets"]]):.1%}\n'
                f'Average photo coverage: {np.mean([a["photo_coverage"] for a in info["assets"]]):.1%}')
     info['cuda_color_texels'] = sum(target['cuda_color_texels'] for asset in info['assets']
                                      for _, _, target in variants(asset))
     summary += f'\n{info["cuda_color_texels"]:,} scan colors sampled on CUDA'
-    if ortho:
-        summary += f'\n{len(ortho.used)} of {len(ortho.rasters)} images sampled'
+    if 'orthophotos' in info:
+        used = sum(row['used'] for row in info['orthophotos'])
+        summary += f'\n{used} of {len(info["orthophotos"])} images sampled'
+        if not used:
+            info['warnings'].append('No valid orthophoto texels. Check scan alignment and raster coverage.')
     summary += f'\nAverage neutral area: {np.mean([a["neutral_coverage"] for a in info["assets"]]):.1%}'
     return summary, info
 
@@ -472,33 +510,40 @@ def export(args, work):
     info = read_info(args.bake_folder)
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=False)
-    info.update(status='running', worker_python=platform.python_version(), scenes={}, output_mode=args.mode)
+    info.update(status='running', worker_python=platform.python_version(), scenes={}, output_mode='scene-blend')
+
+    diagnostics = work
 
     def save():
-        tmp = out / 'manifest.tmp'
+        tmp = diagnostics / 'manifest.tmp'
         tmp.write_text(json.dumps(info, indent=2), encoding='utf-8')
-        tmp.replace(out / 'manifest.json')
+        tmp.replace(diagnostics / 'manifest.json')
 
     save()
     try:
-        _copy_poses(info, args.bake_folder, out)
+        _copy_poses(info, args.bake_folder, diagnostics)
         if 'class_map' in info:
-            shutil.copyfile(Path(args.mesh_folder)/'preview.png', out/info['class_map'])
+            shutil.copyfile(Path(args.mesh_folder)/'preview.png', diagnostics/info['class_map'])
         budget = getattr(args, 'blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         with (tempfile.TemporaryDirectory(dir=out) as tmp,
-              SceneExporter(out, Path(tmp), args.mode, blender_texture_budget_mib=budget) as writer):
+              SceneExporter(out, Path(tmp), blender_texture_budget_mib=budget) as writer):
             for i, asset in enumerate(info['assets'], 1):
-                for name, level, target in variants(asset):
-                    with Image.open(Path(args.bake_folder) / (name + '.png')) as image:
-                        target.update(writer.add(out / name, *geometry(args.mesh_folder, name), image,
-                                                 lod=bool(level), metadata=asset))
-                progress(i, len(info['assets']), f'Exported {asset["name"]}')
+                name = asset['name']
+                mesh = geometry(args.mesh_folder, name)
+                if 'collections' not in asset:
+                    from city_categories import collection_path
+                    asset['collections'] = collection_path(asset['class'], mesh[0], asset)
+                with Image.open(Path(args.bake_folder) / (name + '.png')) as image:
+                    writer.add(out / name, *mesh, image, metadata=asset)
+                progress(i, len(info['assets']), f'Exported {name}')
+            info.update(blend_from_local_xyz=['x', 'y', 'z'], scenes={'blend': 'scene.blend'},
+                        blend_object_pivots='Bottom center for solids. World placement preserved.')
+            save()
+            for path in ('manifest.json', info.get('class_map'), info.get('rosbag', {}).get('poses')):
+                if path:
+                    shutil.copyfile(diagnostics/path, Path(tmp)/path)
             info['scenes'] = writer.finish()
-        if 'unity' in info['scenes']:
-            info['unity_from_local_xyz'] = ['x', 'z', 'y']
-        if 'blend' in info['scenes']:
             writer.record_blender(info)
-            info['blend_object_pivots'] = 'Bottom center for whole buildings, trees and props. World placement preserved.'
         info['status'] = 'complete'
     except BaseException as exc:
         info.update(status='failed', error=str(exc))
@@ -506,7 +551,7 @@ def export(args, work):
     finally:
         save()
     scene = next(iter(info['scenes'].values()), '')
-    summary = f'{len(info["assets"])} objects · {args.mode}\n{out / scene}'
+    summary = f'{len(info["assets"])} objects · Blender\n{out / scene}'
     if 'blend_textures' in info:
         summary += '\n' + describe(info['blend_textures'])
     return summary, {'scene': scene, 'warnings': info['warnings']}

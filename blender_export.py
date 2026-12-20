@@ -11,10 +11,10 @@ import numpy as np
 
 # Blender runs --python scripts without adding their parent to sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blend_budget import building_image, describe, fit, image_limit, texture_plan
+from blend_budget import building_image, describe, fit, image_limit, texture_plan, record_textures
 
 
-def create_object(scene, groups, name, geometry, material, semantic=None):
+def create_object(scene, groups, name, geometry, material, semantic=None, collections=None):
     """Import one indexed Z-up mesh at a time, keeping each object's pivot local."""
     with np.load(geometry, allow_pickle=False) as arrays:
         vertices = np.ascontiguousarray(arrays['verts'], dtype=np.float32)
@@ -38,9 +38,14 @@ def create_object(scene, groups, name, geometry, material, semantic=None):
         vertices -= pivot
     elif not group:
         group = 'Terrain' if 'terrain' in name else 'Other'
-    if group not in groups:
-        groups[group] = bpy.data.collections.new(group)
-        scene.collection.children.link(groups[group])
+    parent = scene.collection
+    path = ()
+    for label in collections or [group]:
+        path += (label,)
+        if path not in groups:
+            groups[path] = bpy.data.collections.new(label)
+            parent.children.link(groups[path])
+        parent = groups[path]
 
     mesh = bpy.data.meshes.new(name)
     mesh.vertices.add(len(vertices))
@@ -55,7 +60,7 @@ def create_object(scene, groups, name, geometry, material, semantic=None):
     mesh.materials.append(material)
     obj = bpy.data.objects.new(name, mesh)
     obj.location = pivot
-    groups[group].objects.link(obj)
+    parent.objects.link(obj)
     return obj
 
 
@@ -162,7 +167,9 @@ def build(source, budget):
             name = asset['name']
             mat = create_material(name, image)
             obj = create_object(scene, groups, name, source.parent / asset['geometry'], mat,
-                                asset.get('semantic_class'))
+                                asset.get('semantic_class'), asset.get('collections'))
+            if 'collections' in asset:
+                obj['LASer category estimate'] = ' / '.join(asset['collections'])
             if 'semantic_class' in asset:
                 obj['LASer class'] = asset['semantic_class']
                 obj['LASer closed solid'] = asset['closed_solid']
@@ -188,6 +195,25 @@ def build(source, budget):
         prepare_image(image, [obj.data for obj in objects], image_limit(plan, row))
         image.filepath_raw = '//' + row['file']
         report_progress(index, len(records))
+    manifest = source.parent/'manifest.json'
+    if manifest.is_file():
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+        data['status'] = 'complete'
+        plan['duplicates_shared'] = len(data['assets'])-len(records)
+        record_textures(data, plan, records)
+        report = bpy.data.texts.new('LASer manifest.json')
+        report.write(json.dumps(data, indent=2, ensure_ascii=False))
+        report.use_fake_user = True
+        if data.get('class_map'):
+            image = bpy.data.images.load(str(source.parent/data['class_map']))
+            image.pack()
+            image.filepath_raw = '//' + data['class_map']
+            image.use_fake_user = True
+        poses = data.get('rosbag', {}).get('poses')
+        if poses:
+            track = bpy.data.texts.new(poses)
+            track.write((source.parent/poses).read_text(encoding='utf-8'))
+            track.use_fake_user = True
     return scene, plan
 
 

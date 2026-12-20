@@ -7,7 +7,7 @@ import uuid
 import weakref
 
 from .blend_budget import DEFAULT_BUDGET_MIB
-from .bridge import ROOT, OUTPUT_MODES, clean, interpreter, run_logged, temp_root, wslpath
+from .bridge import ROOT, clean, interpreter, run_logged, temp_root, wslpath
 
 
 class _Checkpoint:
@@ -65,11 +65,9 @@ def _stage(name, previous, **params):
     if name == 'export':
         out = Path(params['output'])
         scene = result['scene']
-        for filename in ('manifest.json', scene):
-            if filename and not (out / filename).is_file():
-                raise RuntimeError(f'Missing export {out / filename}. Log: {log}')
-        return {'ui': ui, 'result': (str(out / 'manifest.json'), str(out),
-                                     str(out / scene) if scene else '', summary)}
+        if scene != 'scene.blend' or not (out / scene).is_file():
+            raise RuntimeError(f'Missing Blender scene in {out}. Log: {log}')
+        return {'ui': ui, 'result': (str(out / scene), summary)}
     return {'ui': ui, 'result': (state, summary)}
 
 
@@ -104,16 +102,16 @@ class LASerRuntime(_Stage):
         try:
             log = run_logged('runtime', state['native'] + [str(ROOT / 'probe.py')])
         except RuntimeError as exc:
-            raise RuntimeError('Native worker check failed. Run setup_windows.cmd and leave '
-                               f'worker_python blank.\n{exc}') from exc
+            raise RuntimeError('Native worker check failed. Run setup_windows.cmd and '
+                               f'restart ComfyUI.\n{exc}') from exc
         lines = log.read_text(encoding='utf-8').splitlines()
         versions = [line.split()[1] for line in lines if line.startswith('Python: ')]
         if not versions:
-            raise RuntimeError(f'Native worker did not report its Python version. Check worker_python. Log: {log}')
+            raise RuntimeError(f'Native worker did not report its Python version. Rerun setup_windows.cmd. Log: {log}')
         summary = [backend, 'Worker Python: ' + versions[0]]
         if len(versions) > 1:
             summary.append('Geometry Python: ' + versions[1])
-        summary.extend(line for line in lines if line.startswith(('Blender:', 'Available CPU threads:', 'Atlas device:')))
+        summary.extend(line for line in lines if line.startswith(('Blender:', 'Available CPU threads:', 'Atlas device:', 'Baking device ')))
         summary.append(f'Log: {log}')
         if gpu:
             distro = wsl_distro.strip()
@@ -217,13 +215,12 @@ class LASerBake(_Stage):
 
 class LASerExport(_Stage):
     TITLE = 'LASer · Export scene'
-    DESCRIPTION = 'Write a fresh output directory. Changing format reuses the baked scene.'
+    DESCRIPTION = 'Write a packed Blender scene.'
     OUTPUT_NODE = True
-    RETURN_TYPES = ('STRING', 'STRING', 'STRING', 'STRING')
-    RETURN_NAMES = ('manifest_path', 'output_directory', 'scene_path', 'report')
+    RETURN_TYPES = ('STRING', 'STRING')
+    RETURN_NAMES = ('scene_path', 'report')
     FIELDS = {
         'textured_scene': ('LASER_TEXTURES',),
-        'output_mode': (OUTPUT_MODES,),
         'output_folder': ('STRING', {'default': 'campus_rebuild'}),
     }
 
@@ -231,14 +228,14 @@ class LASerExport(_Stage):
     def IS_CHANGED(cls, **kwargs):
         return float('nan')
 
-    def run(self, textured_scene, output_mode, output_folder, revision=0, blender_texture_budget_mib=DEFAULT_BUDGET_MIB):
+    def run(self, textured_scene, output_folder, revision=0, blender_texture_budget_mib=DEFAULT_BUDGET_MIB):
         import folder_paths
         root = Path(clean(output_folder)).expanduser()
         if not root.is_absolute():
             root = Path(folder_paths.get_output_directory()) / root
         out = root.resolve() / f'run_{uuid.uuid4().hex[:8]}'
         return _stage('export', textured_scene, mesh_folder=textured_scene['mesh'].name,
-                      bake_folder=textured_scene['bake'].name, output=str(out), mode=output_mode,
+                      bake_folder=textured_scene['bake'].name, output=str(out),
                       blender_texture_budget_mib=blender_texture_budget_mib)
 
 
