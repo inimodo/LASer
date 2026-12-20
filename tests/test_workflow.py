@@ -178,7 +178,7 @@ class TestGraph(unittest.TestCase):
                         config = inputs.run(**(settings | {'output_folder': folder}))
                         instances['6'].run(results['5'][0], config[-1])
                         self.assertEqual(export.call_args.args[0], 'export')
-                        self.assertEqual(Path(export.call_args.kwargs['output']).parent, root/'out'/folder)
+                        self.assertEqual(Path(export.call_args.kwargs['output']).parent, (root/'out'/folder).resolve())
                         self.assertNotIn('mode', export.call_args.kwargs)
                     self.assertEqual(export.call_count, 2)
                     export.reset_mock()
