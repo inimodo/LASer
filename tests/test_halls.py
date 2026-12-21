@@ -29,6 +29,19 @@ class TestHalls(unittest.TestCase):
         slope = .05*x
         np.testing.assert_array_equal(index.correct(roof, slope), slope)
 
+    def test_stray_returns_below_ground_do_not_lift_the_site(self):
+        rng = np.random.default_rng(12)
+        x, y = np.mgrid[0:90:.3, 0:90:.3].reshape(2, -1)
+        ground = np.c_[x, y, .01*x]
+        strays = np.c_[rng.uniform(0, 90, (300, 2)), rng.uniform(-60, -15, 300)]
+        xyz = np.vstack((ground, strays))
+        index = GradeIndex()
+        index.add(xyz, np.ones(len(xyz)))
+        index.prepare()
+        tile = xyz[(xyz[:, :2] > 30).all(axis=1) & (xyz[:, :2] < 60).all(axis=1)]
+        labels, _ = classify(tile, np.ones(len(tile)), index)
+        self.assertGreater((labels[tile[:, 2] > -1] == 1).mean(), .95)
+
     def test_detailed_hall_with_a_small_triangle_budget(self):
         x, y = np.mgrid[0:36:.15, 0:21:.15].reshape(2, -1)
         roof = np.c_[x, y, 12+.2*np.minimum(y, 21-y)+3*(abs(x-18) < 6)]

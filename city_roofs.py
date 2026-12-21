@@ -17,9 +17,12 @@ class GradeIndex:
                 continue
             keys = np.floor(p[:, :2]/6).astype(np.int64)
             key, ix = np.unique(keys, axis=0, return_inverse=True)
-            z = np.full(len(key), np.inf)
-            np.minimum.at(z, ix, p[:, 2])
-            for cell, value, count in zip(map(tuple, key), z, np.bincount(ix)):
+            # A few multipath returns far below ground must not set the grade.
+            # Skip up to four of the lowest in a dense cell.
+            count = np.bincount(ix.ravel())
+            order = np.lexsort((p[:, 2], ix.ravel()))
+            z = p[order[np.cumsum(count)-count+np.minimum(count//20, 4)], 2]
+            for cell, value, count in zip(map(tuple, key), z, count):
                 if count >= 5:
                     cells[cell] = min(cells.get(cell, np.inf), value)
 

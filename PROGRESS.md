@@ -2,7 +2,7 @@
 
 **Target** · Windows 11 x64, Ryzen 9 9950X3D, 64 GB system RAM and two 16 GB RTX devices. The private CPython 3.15.3 worker uses separate Python 3.13 helpers for Open3D, xatlas and Ouster. ComfyUI keeps its own interpreter.
 
-The [project handoff](docs/HANDOFF.md) summarizes the current implementation and proposes eleven improvements. Rejection tracing is done. The private Graz benchmark is next and needs the source scan.
+The [project handoff](docs/HANDOFF.md) summarizes the current implementation and proposes eleven improvements. Rejection tracing is done. A first Graz run is recorded below.
 
 ## Current workflows
 
@@ -20,9 +20,14 @@ The [project handoff](docs/HANDOFF.md) summarizes the current implementation and
 
 - City candidates keep a `trace_id` based on survey position from grouping to acceptance or rejection. Rejections record their stage, footprint, share of outline near ground and available scores or limits. LAS class 6 areas of 20 m² or more that point labelling removed are now listed. **rejections.png** overlays up to 12 exclusions and is packed in the Blender file. Clusters below 30 returns are only counted.
 
+## Graz baseline
+
+- The user ran an unlabelled 4.6 million point crop on Windows 11 with one RTX 5080, before rejection tracing. City classified 206 building candidates, fitted 143 and accepted 94. At least 37 fitted buildings failed scan support. Another 62 objects had no reliable roof and wall base. Mean wall coverage was 4.3%. Two large courtyard blocks passed classification and were lost later. Their exact reason needs a rerun with tracing.
+- Synthetic courtyard blocks at similar density did not reproduce that loss. They exposed three defects. Stray returns below ground could remove all terrain, now fixed in `GradeIndex`. Open: a steep 3,560 m² complex scored 0.51 as a building, below the 0.70 threshold. Also open: flat roofs 5–6 m high inside a deep block were partly labelled ground.
+
 ## Verification
 
-- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 104 tests ran with 99 passes and five skips. The three Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
+- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 105 tests ran with 100 passes and five skips. The three Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
 - Before rejection tracing, CPython 3.15.3 on Linux ran 99 tests with 96 passes and three Blender-only skips. All three passed separately with Blender 5.3.1. Tests include CPU processes exercising the two-device bake queue and orthophoto merge, plus weighted assignment and nested CPU limits.
 - ComfyUI 0.49 ran both API graphs on CPU. The synthetic aerial street reopened with nine closed objects, one road and two terrain sections. The moving ROS1 example reopened with a street facade, terrain and a pose log. Both ran without orthophotos. Reopen checks verified the nested collections, packed textures, embedded reports and single-file output.
 - A generated 94 m hall with a raised central roof, recessed window rows and vegetation labels on the walls reproduced the old triangle-limit exclusion. The revised pipeline reassigned 164,983 returns and retained a single building across 12 contributing tiles. Blender 5.3.1 reopened and rendered both Detailed (479,072 building triangles) and Maximum (898,044). Both buildings passed manifold and connectivity checks. Blender confirmed 4096 px and 8192 px packed maps respectively. This is a controlled regression case.
