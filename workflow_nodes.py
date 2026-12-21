@@ -60,8 +60,10 @@ def _stage(name, previous, **params):
     with log.open('a', encoding='utf-8') as stream:
         print(result['summary'], file=stream)
     ui = {'text': [summary]}
-    if (folder / 'preview.png').is_file():
-        ui['images'] = [dict(filename='preview.png', subfolder=f'laser/{folder.name}', type='temp')]
+    images = [dict(filename=f, subfolder=f'laser/{folder.name}', type='temp')
+              for f in ('preview.png', 'rejections.png') if (folder / f).is_file()]
+    if images:
+        ui['images'] = images
     if name == 'export':
         out = Path(params['output'])
         scene = result['scene']

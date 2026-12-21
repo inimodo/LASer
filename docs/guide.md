@@ -40,6 +40,16 @@ Run an individual report branch to inspect a checkpoint. Increase its revision t
 4. **05** checks the actual mesh for connected edges, winding, closed solids, vertex fans, positive volume, scan support and intersection with accepted ground. The classifier threshold is 0.70. At least 65% of cleaned returns must be supported. A wall sample can land inside a triangle. Stable terrain can extend across a narrow blind strip near a building. Unsupported objects are omitted. Ground and road surfaces stay open.
 5. **06–07** bake accepted objects and assemble the file. Check **LASer manifest.json** in Blender’s Text Editor for `rejected`, `warnings`, `source_tiles`, `scan_support`, `facade_coverage` and `ground_contact`. In the Image Editor open **classes.png** to compare accepted geometry with the plan in 03.
 
+**Trace one building.** Every accepted object and every entry in `rejected` has a `trace_id`, such as `S406057_5200021`. The numbers are the whole-metre survey X and Y of its center, so you can find it in GIS software. IDs repeat for the same scan and settings. Another quality preset can move one by a metre. The first letter gives the origin.
+
+| Letter | Candidate |
+|---|---|
+| S, V, P | Point group labelled structure, vegetation or street object |
+| L | Area of at least 20 m² supplied as LAS class 6 that never became a structure candidate |
+| G, R | Ground or road surface |
+
+Nodes 03–05 list the three largest structure exclusions. Node 05 also shows **rejections.png**, packed in the Blender file, with up to 12 exclusions over their point labels. Cyan outline cells have ground returns within 1 m. Red cells have none, which often explains `no intersection with accepted ground`. The manifest lists all exclusions with stage, position, footprint and available measurements such as `building_score`, `scan_support` or `triangles`. Sections split from one group share a `parent`. In Blender, accepted objects show **LASer trace ID** under Custom Properties. Clusters below 30 returns are only counted in `warnings`.
+
 Return coverage and wall area coverage are different measures. An aerial survey can match nearly all roof points and still lack wall measurements. For windows and relief add registered oblique or street-level returns in the same frame. The networks fit scan geometry. They do not generate decorative details from example photos. Touching row houses, heavy canopy and partial crops can still cause omissions or merges.
 
 ### Blender collections

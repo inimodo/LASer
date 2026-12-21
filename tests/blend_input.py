@@ -28,7 +28,7 @@ def capture(scan, *args, **kwargs):
                     mesh.visual = trimesh.visual.TextureVisuals(uv=arrays['uv'])
                 scene.geometry[name] = mesh
                 scene.textures[name] = texture
-        for path in ('classes.png', 'bag_poses.jsonl'):
+        for path in ('classes.png', 'rejections.png', 'bag_poses.jsonl'):
             if (spool/path).is_file():
                 scene.attachments[path] = (spool/path).read_bytes()
         plan = texture_plan([tuple(row['size']) for row in rows], budget)

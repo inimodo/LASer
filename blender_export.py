@@ -170,6 +170,8 @@ def build(source, budget):
                                 asset.get('semantic_class'), asset.get('collections'))
             if 'collections' in asset:
                 obj['LASer category estimate'] = ' / '.join(asset['collections'])
+            if 'trace_id' in asset:
+                obj['LASer trace ID'] = asset['trace_id']
             if 'semantic_class' in asset:
                 obj['LASer class'] = asset['semantic_class']
                 obj['LASer closed solid'] = asset['closed_solid']
@@ -204,10 +206,10 @@ def build(source, budget):
         report = bpy.data.texts.new('LASer manifest.json')
         report.write(json.dumps(data, indent=2, ensure_ascii=False))
         report.use_fake_user = True
-        if data.get('class_map'):
-            image = bpy.data.images.load(str(source.parent/data['class_map']))
+        for name in filter(None, (data.get('class_map'), data.get('rejection_map'))):
+            image = bpy.data.images.load(str(source.parent/name))
             image.pack()
-            image.filepath_raw = '//' + data['class_map']
+            image.filepath_raw = '//' + name
             image.use_fake_user = True
         poses = data.get('rosbag', {}).get('poses')
         if poses:

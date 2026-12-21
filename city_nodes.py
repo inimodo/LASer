@@ -124,7 +124,8 @@ class LASerCityVerify(_ProjectStep):
 
     def run(self, candidates, settings, revision=0):
         return self.cached((candidates, settings, revision), lambda: _stage(
-            'verify', candidates, models_folder=candidates['models'].name, **settings))
+            'verify', candidates, models_folder=candidates['models'].name,
+            tiles_folder=candidates['tiles'].name, **settings))
 
 
 CITY_NODES = (LASerCityInputs, LASerCityRead, LASerCityClasses, LASerCityInstances, LASerCityModels, LASerCityVerify)

@@ -35,6 +35,8 @@ def check(root):
             workflows.add('city')
             assert data['workflow'] == 'City AI'
             assert bpy.data.images[data['class_map']].packed_file
+            assert bpy.data.images[data['rejection_map']].packed_file
+            assert all('trace_id' in a for a in data['assets']+data['rejected'])
             assert all(a['checked'] for a in data['assets'])
             assert sum(a['closed_solid'] for a in data['assets']) == 9
             assert set(scene.collection.children.keys()) == {

@@ -170,6 +170,7 @@ class TestCityScene(unittest.TestCase):
             data = scene.report
             self.assertEqual(data['workflow'], 'City AI')
             self.assertTrue(scene.attachments[data['class_map']])
+            self.assertTrue(scene.attachments[data['rejection_map']])
             self.assertGreater(data['repaired_vegetation_samples'], 10000)
             self.assertGreater(len(data['rejected']), 0)
             self.assertEqual(set(scene.geometry), {a['name'] for a in data['assets']})

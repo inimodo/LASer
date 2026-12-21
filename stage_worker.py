@@ -121,6 +121,7 @@ def tiles(args, work):
             if city:
                 from city_ai import classify, road_mask
                 labels, links = classify(xyz, cls, grade)
+                extra['codes'] = cls.astype(np.uint8)
                 extra['road'] = road_mask(xyz, cls, colors, valid, labels == 1)
                 owned = np.all(tile_indices(xyz, args.tile_size) == key, axis=1)
                 inferred += int(np.count_nonzero(owned & (cls <= 1) & (labels != 0)))
@@ -524,6 +525,8 @@ def export(args, work):
         _copy_poses(info, args.bake_folder, diagnostics)
         if 'class_map' in info:
             shutil.copyfile(Path(args.mesh_folder)/'preview.png', diagnostics/info['class_map'])
+        if 'rejection_map' in info:
+            shutil.copyfile(Path(args.mesh_folder)/info['rejection_map'], diagnostics/info['rejection_map'])
         budget = getattr(args, 'blender_texture_budget_mib', DEFAULT_BUDGET_MIB)
         with (tempfile.TemporaryDirectory(dir=out) as tmp,
               SceneExporter(out, Path(tmp), blender_texture_budget_mib=budget) as writer):
@@ -539,7 +542,7 @@ def export(args, work):
             info.update(blend_from_local_xyz=['x', 'y', 'z'], scenes={'blend': 'scene.blend'},
                         blend_object_pivots='Bottom center for solids. World placement preserved.')
             save()
-            for path in ('manifest.json', info.get('class_map'), info.get('rosbag', {}).get('poses')):
+            for path in ('manifest.json', info.get('class_map'), info.get('rejection_map'), info.get('rosbag', {}).get('poses')):
                 if path:
                     shutil.copyfile(diagnostics/path, Path(tmp)/path)
             info['scenes'] = writer.finish()

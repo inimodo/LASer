@@ -77,6 +77,8 @@ class SceneExporter:
         if metadata:
             if metadata.get('collections'):
                 record['collections'] = metadata['collections']
+            if metadata.get('trace_id'):
+                record['trace_id'] = metadata['trace_id']
             if metadata.get('checked'):
                 record['semantic_class'] = metadata['class']
                 for field in ('confidence', 'surface_units', 'scan_support', 'closed_solid', 'ground_contact'):

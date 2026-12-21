@@ -33,7 +33,7 @@ def build(scan, orthophotos='', lidar_crs='', *, output=None, tile_size=30, text
                             voxel=preset['voxel_m'], max_points=preset['max_points_per_tile'], preview_tiles=0, segmentation='City AI')
             instances = execute('objects', tiles_folder=tiles, object_spacing=.48, confidence=.70, min_samples=55)
             models = execute('models', tiles_folder=tiles, objects_folder=instances, triangle_budget=preset['triangle_budget'])
-            meshes = execute('verify', models_folder=models, min_scan_support=.65)
+            meshes = execute('verify', models_folder=models, tiles_folder=tiles, min_scan_support=.65)
         else:
             tiles = execute('tiles', scan_folder=source, tile_size=tile_size, overlap=2, voxel=.08,
                             max_points=400000, preview_tiles=0, segmentation='Street LiDAR' if street else 'LAS + drone inference')

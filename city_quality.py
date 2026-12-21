@@ -50,7 +50,7 @@ def check_mesh(vertices, faces, uv, *, solid):
     welded = ix.ravel()[faces]
     count, _ = components(welded, solid=solid)
     if count != 1:
-        raise Incomplete('detached faces')
+        raise Incomplete('detached faces', components=int(count))
     a, b, c = np.moveaxis((unique.astype(float)-unique.mean(0))[welded], 1, 0)
     normals = np.cross(b-a, c-a)
     if (np.linalg.norm(normals, axis=1) < 1.e-10).any():
@@ -86,7 +86,7 @@ def scan_support(points, vertices, kind, voxel, minimum, *, faces=None):
             hits[ids] = dist.reshape(-1, k).min(axis=1) <= tolerance
     score = float(np.mean(hits))
     if score < minimum:
-        raise Incomplete('insufficient scan support')
+        raise Incomplete('insufficient scan support', scan_support=round(score, 4), minimum=minimum)
     return round(score, 4)
 
 

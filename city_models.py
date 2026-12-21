@@ -10,6 +10,10 @@ from facade_ai import FacadeFilter
 class Incomplete(ValueError):
     """Expected lack of evidence. A failed implementation must still stop the run."""
 
+    def __init__(self, reason, **evidence):
+        super().__init__(reason)
+        self.evidence = evidence
+
 
 def _extent(xy):
     return (xy-xy.min(0))/np.maximum(np.ptp(xy, axis=0), 1.e-6)
@@ -64,13 +68,13 @@ def house(points, ground, step, budget):
             raise Incomplete('no reliable roof and wall base')
         v, f, stats = result
         if stats['roof_sections'] != 1:
-            raise Incomplete('disconnected roof sections')
+            raise Incomplete('disconnected roof sections', roof_sections=stats['roof_sections'])
         count = len(f)+stats['roof_triangles']
         if count <= budget:
             break
         step *= max(1.25, np.sqrt(count/budget)*1.12)
     else:
-        raise Incomplete('solid exceeds triangle budget')
+        raise Incomplete('solid exceeds triangle budget', triangles=int(count), triangle_budget=budget)
     n = stats['roof_vertices']
     top = v[:n]
     roof_faces = f[:stats['roof_triangles']]

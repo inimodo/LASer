@@ -12,6 +12,7 @@ from city_models import Incomplete, house, radial_object, terrain
 from city_preview import ClassMap
 from city_categories import collection_path, dimensions
 from city_quality import GroundIndex, check_mesh, scan_support
+from city_trace import SHEET, TraceIds, describe_candidate, largest, lost_buildings, save_sheet
 from cleanup import keep_returns
 from instances import ObjectIndex, crowns, tile_path
 from worker import log
@@ -25,8 +26,16 @@ def _counts(items):
     return ' · '.join(f'{name} {n}' for name, n in sorted(Counter(items).items())) or 'None'
 
 
-def _reject(info, stage, name, reason):
-    info['rejected'].append(dict(stage=stage, name=name, reason=str(reason)))
+TRACE = ('trace_id', 'parent', 'point_layer', 'center_xyz', 'samples', 'source_tiles', 'footprint_m2',
+         'outline_near_ground', 'class', 'confidence')
+
+
+def _reject(info, stage, name, reason, item=()):
+    """Keep the measurements behind a decision, not only its message."""
+    entry = dict(stage=stage, name=name, reason=str(reason))
+    entry.update((k, item[k]) for k in TRACE if k in item)
+    entry.update(getattr(reason, 'evidence', {}))
+    info['rejected'].append(entry)
 
 
 def _identify(points, ground, threshold, layer=None):
@@ -47,11 +56,22 @@ def _identify(points, ground, threshold, layer=None):
                 score = local
     best = score.argmax()
     kind = KINDS[best]
-    if not best or score[best] < threshold:
-        raise Incomplete('unknown or low confidence')
+    try:
+        if not best or score[best] < threshold:
+            raise Incomplete('unknown or low confidence', threshold=threshold)
+        _plausible(kind, points, grade, distance[0])
+    except Incomplete as exc:
+        exc.evidence.update(best_class=kind, class_score=round(float(score[best]), 4),
+                            building_score=round(float(score[1]), 4))
+        raise
+    return kind, round(float(score[best]), 4), grade
+
+
+def _plausible(kind, points, grade, base_distance):
+    """Metric limits that a confident class score cannot override."""
     low, high = np.percentile(points[:, 2], [1, 99])-grade
-    if kind != 'building' and distance[0] > 1.25:
-        raise Incomplete('no nearby base samples')
+    if kind != 'building' and base_distance > 1.25:
+        raise Incomplete('no nearby base samples', base_distance_m=round(float(base_distance), 2))
     if kind not in ('building', 'tree') and low > .55:
         raise Incomplete('unsupported elevated cluster')
     if kind in ('street_lamp', 'pole', 'sign'):
@@ -68,7 +88,6 @@ def _identify(points, ground, threshold, layer=None):
         raise Incomplete('insufficient crown')
     if kind == 'building' and (high < 2. or len(points) < 75):
         raise Incomplete('insufficient structure')
-    return kind, round(float(score[best]), 4), grade
 
 
 def street_object(xyz, ground, tiles, index, voxel, budget):
@@ -99,11 +118,20 @@ def split(args, work):
     index = ObjectIndex(keys, args, work)
     preview = ClassMap(info)
     counts = Counter()
+    ids_at = TraceIds(info['origin_lidar_xyz'])
+    footprints = {}
+
+    def trace(layer, tiles, points, ground, **extra):
+        fields, cells = describe_candidate(ids_at(layer, points), layer, tiles, points, ground)
+        footprints[fields['trace_id']] = cells
+        return fields | extra
+
     for number, (layer, tiles, xyz, rgb, valid, ground) in enumerate(index.objects(info), 1):
+        group = trace(layer, tiles, xyz, ground)
         try:
             keep = keep_returns(xyz, ground, layer, info['voxel'])
             if keep.sum() < args.min_samples:
-                raise Incomplete('too few returns')
+                raise Incomplete('too few returns', kept_returns=int(keep.sum()))
             xyz, rgb, valid = xyz[keep], rgb[keep], valid[keep]
             kind, score, grade = _identify(xyz, ground, args.confidence, layer)
             # Correct canopy proposals from the point pass before fitting.
@@ -114,24 +142,26 @@ def split(args, work):
             else:
                 groups = [slice(None)]
         except Incomplete as exc:
-            _reject(info, 'classify', f'group_{number}', exc)
+            _reject(info, 'classify', f'group_{number}', exc, group)
             continue
         for part, ids in enumerate(groups):
             points = xyz[ids]
+            source = group
             if len(groups) > 1:
+                source = trace(layer, tiles, points, ground, parent=group['trace_id'])
                 try:
                     if len(points) < args.min_samples:
                         raise Incomplete('too few instance samples')
                     kind, score, grade = _identify(points, ground, args.confidence, layer)
                 except Incomplete as exc:
-                    _reject(info, 'classify', f'group_{number}_{part}', exc)
+                    _reject(info, 'classify', f'group_{number}_{part}', exc, source)
                     continue
             preview.add(kind, points)
             counts[kind] += 1
             name = f'{kind}_{counts[kind]:05d}'
-            info['objects'].append(dict(name=name, tile=tiles[0], source_tiles=tiles,
-                                        confidence=score, grade=grade, samples=len(points),
-                                        **{'class': kind}))
+            info['objects'].append(source | dict(name=name, tile=tiles[0], source_tiles=tiles,
+                                                 confidence=score, grade=grade, samples=len(points),
+                                                 **{'class': kind}))
             local = {}
             if kind == 'building':
                 low, high = points[:, :2].min(0)-12., points[:, :2].max(0)+12.
@@ -139,9 +169,24 @@ def split(args, work):
             np.savez(work/(name+'.npz'), xyz=points, colors=rgb[ids], valid=valid[ids], **local)
         if number % 50 == 0:
             log(f'Classified {number} groups')
+    for name, tiles, xyz, reason, returns in lost_buildings(args.tiles_folder, keys, info['tile_size'], ids_at):
+        ground = _ground(args.tiles_folder, tiles)
+        fields, footprints[name] = describe_candidate(name, 0, tiles, xyz, ground)
+        fields.update(point_layer=reason.rsplit('labelled ')[-1], samples=returns)
+        _reject(info, 'label', name, reason, fields)
+    np.savez(work/'footprints.npz', **footprints)
     preview.save(work/'preview.png', '03   Classified objects before fitting')
     return (f'Instance MLP · {len(info["objects"])} objects\n{_counts(o["class"] for o in info["objects"])}'
-            f'\nExcluded {len(info["rejected"])} · {_counts(r["reason"] for r in info["rejected"])}'), info
+            f'\nExcluded {len(info["rejected"])} · {_counts(r["reason"] for r in info["rejected"])}'
+            + largest(info['rejected'])), info
+
+
+def _ground(folder, tiles):
+    parts = []
+    for key in tiles:
+        with np.load(tile_path(folder, key)) as tile:
+            parts.append(tile['xyz'][tile['labels'] == 1])
+    return np.concatenate(parts)
 
 
 def _candidate(work, info, item, model, xyz, rgb, valid, facade=None):
@@ -163,6 +208,8 @@ def reconstruct(args, work):
                 max_gap=.7, vegetation_instances=[], tiles_without_mesh=[], workflow='City AI')
     total = len(keys)+len(objects)
     sequence = Counter()
+    ids_at = TraceIds(info['origin_lidar_xyz'])
+    shutil.copyfile(Path(args.objects_folder)/'footprints.npz', work/'footprints.npz')
     for i, key in enumerate(keys, 1):
         with np.load(tile_path(args.tiles_folder, key)) as tile:
             surface = tile['labels'] == 1
@@ -173,7 +220,7 @@ def reconstruct(args, work):
             for kind, v, f, uv, stats, ix in terrain(xyz, road, key, info['tile_size'], info['voxel'],
                                                       args.triangle_budget, structures):
                 sequence[kind] += 1
-                item = dict(name=f'{kind}_{sequence[kind]:05d}', tile=key, source_tiles=[key],
+                item = dict(name=f'{kind}_{sequence[kind]:05d}', tile=key, source_tiles=[key], trace_id=ids_at(kind, v),
                             reconstruction='RBF height field', **{'class': kind})
                 _candidate(work, info, item, (v, f, uv, stats), xyz[ix], rgb[ix], valid[ix])
         log(f'LASER_PROGRESS {i} {total} Ground tile {key}')
@@ -192,7 +239,7 @@ def reconstruct(args, work):
                                               else 'RBF cross sections')
                 _candidate(work, local, item, result[:4], xyz, data['colors'], data['valid'], result[4])
             except Incomplete as exc:
-                _reject(local, 'reconstruct', name, exc)
+                _reject(local, 'reconstruct', name, exc, item)
         return local
 
     from parallel_work import geometry_workers
@@ -208,7 +255,8 @@ def reconstruct(args, work):
     return (f'{len(candidates)} candidates · {sum(a["triangles"] for a in candidates):,} triangles\n'
             f'{_counts(a["reconstruction"] for a in candidates)}\n'
             f'{sum(a["facade_samples"] for a in houses):,} facade returns · mean wall coverage {coverage:.1%}\n'
-            f'Fitting exclusions · {_counts(failures)}'), info
+            f'Fitting exclusions · {_counts(failures)}'
+            + largest([r for r in info['rejected'] if r['stage'] == 'reconstruct'])), info
 
 
 def verify(args, work):
@@ -238,7 +286,7 @@ def verify(args, work):
             else:
                 ground.add(name, item['tile'], verts)
         except Incomplete as exc:
-            _reject(info, 'validate', name, exc)
+            _reject(info, 'validate', name, exc, item)
             log(f'LASER_PROGRESS {i} {len(candidates)} Excluded {name} · {exc}')
             continue
         preview.add(kind, verts, faces)
@@ -249,11 +297,17 @@ def verify(args, work):
         log(f'LASER_PROGRESS {i} {len(candidates)} Accepted {name}')
     if not info['assets']:
         raise ValueError('No supported models or terrain. Include nearby ground in the LAS selection. '
-                         + _counts(r['reason'] for r in info['rejected']))
+                         + _counts(r['reason'] for r in info['rejected']) + largest(info['rejected']))
     preview.save(work/'preview.png', '05   Accepted models and terrain')
+    if getattr(args, 'tiles_folder', None):
+        with np.load(source/'footprints.npz') as footprints:
+            tiles = _read(args.tiles_folder)
+            if save_sheet(work/SHEET, info['rejected'], footprints, args.tiles_folder, tiles['keys'], info['tile_size']):
+                info['rejection_map'] = SHEET
     info['class_map'] = 'classes.png'
     info['reconstruction_counts'] = dict(Counter(a['reconstruction'] for a in info['assets']))
     if not any(a['closed_solid'] for a in info['assets']):
         info['warnings'].append('Only terrain passed. Inspect instance scores and reconstruction support.')
     return (f'Accepted {len(info["assets"])} · {_counts(a["class"] for a in info["assets"])}\n'
-            f'Excluded {len(info["rejected"])} · {_counts(r["reason"] for r in info["rejected"])}'), info
+            f'Excluded {len(info["rejected"])} · {_counts(r["reason"] for r in info["rejected"])}'
+            + largest(info['rejected'])), info

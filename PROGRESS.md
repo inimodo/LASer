@@ -2,7 +2,7 @@
 
 **Target** · Windows 11 x64, Ryzen 9 9950X3D, 64 GB system RAM and two 16 GB RTX devices. The private CPython 3.15.3 worker uses separate Python 3.13 helpers for Open3D, xatlas and Ouster. ComfyUI keeps its own interpreter.
 
-The [project handoff](docs/HANDOFF.md) summarizes the current implementation and proposes eleven improvements, starting with a private Graz benchmark.
+The [project handoff](docs/HANDOFF.md) summarizes the current implementation and proposes eleven improvements. Rejection tracing is done. The private Graz benchmark is next and needs the source scan.
 
 ## Current workflows
 
@@ -18,9 +18,12 @@ The [project handoff](docs/HANDOFF.md) summarizes the current implementation and
 - City requires positive-volume connected solids with consistent winding and manifold edges and vertices. Approval checks scan support, including points inside long facade triangles, and actual contact with accepted terrain. Ground and road meshes are open. Street preserves open measured facade panels and applies instance checks to vegetation and props.
 - Independent objects fit on up to four CPU workers. Warp can bake different atlases on multiple CUDA cards in separate processes, weighting work by GPU multiprocessor counts. The report lists actual devices. Classification, geometry and Blender assembly still use the CPU.
 
+- City candidates keep a `trace_id` based on survey position from grouping to acceptance or rejection. Rejections record their stage, footprint, share of outline near ground and available scores or limits. LAS class 6 areas of 20 m² or more that point labelling removed are now listed. **rejections.png** overlays up to 12 exclusions and is packed in the Blender file. Clusters below 30 returns are only counted.
+
 ## Verification
 
-- CPython 3.15.3 on Linux ran 99 tests with 96 passes and three Blender-only skips. All three passed separately with Blender 5.3.1. Tests include CPU processes exercising the two-device bake queue and orthophoto merge, plus weighted assignment and nested CPU limits.
+- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 104 tests ran with 99 passes and five skips. The three Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
+- Before rejection tracing, CPython 3.15.3 on Linux ran 99 tests with 96 passes and three Blender-only skips. All three passed separately with Blender 5.3.1. Tests include CPU processes exercising the two-device bake queue and orthophoto merge, plus weighted assignment and nested CPU limits.
 - ComfyUI 0.49 ran both API graphs on CPU. The synthetic aerial street reopened with nine closed objects, one road and two terrain sections. The moving ROS1 example reopened with a street facade, terrain and a pose log. Both ran without orthophotos. Reopen checks verified the nested collections, packed textures, embedded reports and single-file output.
 - A generated 94 m hall with a raised central roof, recessed window rows and vegetation labels on the walls reproduced the old triangle-limit exclusion. The revised pipeline reassigned 164,983 returns and retained a single building across 12 contributing tiles. Blender 5.3.1 reopened and rendered both Detailed (479,072 building triangles) and Maximum (898,044). Both buildings passed manifold and connectivity checks. Blender confirmed 4096 px and 8192 px packed maps respectively. This is a controlled regression case.
 - A 640,510-point [public AHN3 crop](https://github.com/tudelft3d/3dfier/tree/master/example_data/ahn3) ran through the Detailed validation stage over 56 tiles. It accepted 42 buildings, 312 other solids and 132 ground sections. Of 204,014 building support returns, 198,881 matched source class 6. The prior run accepted 43 buildings with 198,586 class 6 matches. Class codes informed both runs. These figures describe retention. Independent accuracy needs separate labels. Mean measured facade coverage was only 0.6%.

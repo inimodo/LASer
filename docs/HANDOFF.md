@@ -30,9 +30,9 @@ Blender 5.3.1 reopened 486 objects. All 354 solids, including 42 buildings, pass
 
 Install Python 3.15.3 x64 and Blender 4.x or 5.x. Run `setup_windows.cmd`, restart ComfyUI and load a fresh graph from `workflows/`. In City node **00**, select a scan that includes nearby ground. Start with **Detailed** and run **07** to save. Use **Preview** for quick checks and **Maximum** for dense crops.
 
-**Missing building?** Check **03** for its classification, **04** for wall coverage and **05** for rejection reasons. In Blender, open **LASer manifest.json** in the Text Editor and **classes.png** in the Image Editor.
+**Missing building?** Check **03** for its classification, **04** for wall coverage and **05** for rejection reasons and the **rejections.png** overlay. In Blender, open **LASer manifest.json** in the Text Editor and **classes.png** in the Image Editor.
 
-**Code map** · Start with `city_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_quality.py` for acceptance and `blender_export.py` for scene assembly.
+**Code map** · Start with `city_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_quality.py` for acceptance, `city_trace.py` for rejection tracing and `blender_export.py` for scene assembly.
 
 ---
 
@@ -50,7 +50,7 @@ Up to four CPU workers fit objects in parallel. NVIDIA Warp can divide texture b
 ### 1 · Recover missing buildings first
 
 - **Establish a Graz baseline.** Mark the university, nearby houses and trees on one private crop. Compare Detailed and Maximum from identical cameras. Count missed buildings, false detections and detached parts.
-- **Trace every rejection.** Give each candidate a stable ID. Overlay its point labels, roof outline, ground contacts and rejection reason so a missing wing can be traced to one stage.
+- **Trace every rejection · implemented.** Candidates keep a survey-position ID through every stage. **rejections.png** overlays point labels, outline, nearby ground returns and the reason. Use it to explain misses in the Graz baseline. See `city_trace.py` and the [guide](guide.md#diagnose-missing-buildings).
 - **Rebuild complex roofs in sections.** Fit the central pavilion and side wings separately. Join edges only where scans support them. Preserve courtyards and repeat all solid checks.
 - **Improve classification.** Fine-tune a local Point Transformer on corrected labels for stonework, foliage and vehicles. Evaluate it on streets excluded from training.
 
