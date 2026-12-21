@@ -2,6 +2,8 @@
 
 **Target** · Windows 11 x64, Ryzen 9 9950X3D, 64 GB system RAM and two 16 GB RTX devices. The private CPython 3.15.3 worker uses separate Python 3.13 helpers for Open3D, xatlas and Ouster. ComfyUI keeps its own interpreter.
 
+The [project handoff](docs/HANDOFF.md) summarizes the current implementation and proposes eleven improvements, starting with a private Graz benchmark.
+
 ## Current workflows
 
 - Restart ComfyUI and open a fresh [City](workflows/laser_city.json) or [Street](workflows/laser_scene.json) graph. Saved graphs and API clients need the new input and output layouts. The launcher detects ROS1 bags and defaults to City for LAS and LAZ. The compact graphs and alternate output formats are retired.

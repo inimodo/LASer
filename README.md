@@ -24,4 +24,4 @@ Open **`scene.blend`**. Expand Buildings, Plants, Vehicles, Terrain or Street fu
 
 **Without ComfyUI** · Drag a file onto `run_windows.cmd` or run `.\run_windows.cmd "C:\Scans\site.las"` in PowerShell.
 
-[Windows guide, GPUs and troubleshooting](docs/guide.md) · [Test status](PROGRESS.md)
+[Project handoff](docs/HANDOFF.md) · [Windows guide, GPUs and troubleshooting](docs/guide.md) · [Test status](PROGRESS.md)
