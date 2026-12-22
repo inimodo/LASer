@@ -58,19 +58,22 @@ def _walls_uv(vertices, boundary, rows):
     return ids.ravel(), faces, wall.transpose(1, 0, 2).reshape(-1, 2)
 
 
-def house(points, ground, step, budget):
-    """Learn elevation and wall depth from returns, then close the shell at grade."""
+def house(points, ground, step, budget, *, roof=None, reference=None):
+    """Learn elevation and wall depth from returns, then close the shell at grade.
+
+    A supplied roof surface skips triangulation. Reference returns set the facade mask.
+    """
     for attempt in range(4):
         field, mlp = SurfaceField(), FacadeFilter()
         result = building_shell(points, ground, step, guided=True, budget=budget, clean=True,
-                                refinement=mlp, field=field)
+                                refinement=mlp, field=field, surface=roof)
         if result is None or not result[2]['inferred_walls']:
             raise Incomplete('no reliable roof and wall base')
         v, f, stats = result
         if stats['roof_sections'] != 1:
             raise Incomplete('disconnected roof sections', roof_sections=stats['roof_sections'])
         count = len(f)+stats['roof_triangles']
-        if count <= budget:
+        if count <= budget or roof is not None:
             break
         step *= max(1.25, np.sqrt(count/budget)*1.12)
     else:
@@ -96,7 +99,7 @@ def house(points, ground, step, budget):
                  neural_wall_samples=mlp.samples, facade_refinement='RBF depth and local MLP',
                  surface_spacing_m=round(float(step), 4), inferred_floor=True,
                  neutral_uv=[.895, .895, 1., 1.])
-    return vertices, faces, uv, stats, facade_mask(points, top)
+    return vertices, faces, uv, stats, facade_mask(points if reference is None else reference, top)
 
 
 def _ring_mesh(rings):
@@ -155,33 +158,11 @@ def _sections(local, z, levels, angle, step, kind, field):
     return (center[:, None]+profile*radii[:, None]).reshape(-1, 2)
 
 
-def _foliage(local, radii, z, a, h, field, step, scale, height, kind):
-    scaled = local/radii
-    angular = np.arctan2(scaled[:, 1], scaled[:, 0])
-    measured = np.linalg.norm(scaled, axis=1)
-    spacing = max(.15, scale*.14, step*1.6)
-    # Repeat seam observations in both directions for a periodic fit.
-    pos = np.c_[angular*scale, z]
-    border = 5*spacing/scale
-    left, right = angular < -np.pi+border, angular > np.pi-border
-    shift = [2*np.pi*scale, 0.]
-    train = np.vstack((pos, pos[left]+shift, pos[right]-shift))
-    target = np.concatenate((measured, measured[left], measured[right]))
-    query = np.c_[a.ravel()*scale, h.ravel()]
-    predicted = field.fit(train, target, query, spacing)
-    dist = cKDTree(train).query(query)[0]
-    prior = np.ones_like(predicted)
-    if kind == 'tree':
-        prior[h.ravel() < height*.6] = np.clip(.14/scale, .04, .4)
-    blend = np.clip(2.-dist/spacing, 0., 1.)
-    r = np.clip(blend*predicted+(1-blend)*prior, .035, 1.65)
-    # A thin last ring closes the canopy without a flat star-shaped lid.
-    taper = np.sqrt(np.clip((height-h.ravel())/(.12*height), .01, 1.))
-    return (r*taper)[:, None]*np.c_[np.cos(a.ravel()), np.sin(a.ravel())]*radii
-
-
 def radial_object(points, kind, grade, step, budget):
-    """Learn an angular/vertical radius field per instance in its principal frame."""
+    """Grow plants from leaf clumps. Loft other objects in their principal frame."""
+    if kind in ('tree', 'shrub'):
+        from city_plants import plant
+        return plant(points, kind, grade, budget)
     center = np.median(points[:, :2], axis=0)
     height = np.percentile(points[:, 2], 99.8)-grade
     if height < .45:
@@ -200,13 +181,10 @@ def radial_object(points, kind, grade, step, budget):
         raise Incomplete('insufficient surface budget')
     angle = np.linspace(-np.pi, np.pi, columns, endpoint=False)
     levels = np.linspace(-.08, height, rows)
-    a, h = np.meshgrid(angle, levels)
+    h = np.repeat(levels, columns)
     field = SurfaceField()
-    if kind in ('tree', 'shrub'):
-        profile = _foliage(local, radii, z, a, h, field, step, scale, height, kind)
-    else:
-        profile = _sections(local, z, levels, angle, step, kind, field)
-    vertices = np.c_[center+profile @ axes.T, grade+h.ravel()]
+    profile = _sections(local, z, levels, angle, step, kind, field)
+    vertices = np.c_[center+profile @ axes.T, grade+h]
     v, f, uv = _ring_mesh(vertices.reshape(rows, columns, 3))
     stats = dict(surface_units=field.units, learned_samples=len(points),
                  inferred_base=True, inferred_unseen_sides=True)

@@ -149,7 +149,7 @@ ATLAS_BAND_PIXELS = 2 * 1024**2
 
 def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
                  photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None, windows=None,
-                 neutral_uv=None):
+                 neutral_uv=None, foliage=None):
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     from acceleration import ColorLookup, TextureRasterizer
@@ -174,7 +174,8 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     if windows:
         from window_detail import WindowColor
         panes = WindowColor(windows)
-    photo_hits = ortho_hits = neutral = window_hits = 0
+    photo_hits = ortho_hits = neutral = window_hits = inferred = 0
+    leaf_tone = None
     stride = max(1, ATLAS_BAND_PIXELS // texture_size)
     for start in range(0, texture_size, stride):
         band = slice(start, min(start+stride, texture_size))
@@ -218,6 +219,11 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
             photo_hits += np.count_nonzero(covered)
         if windows:
             window_hits += panes.shade(flat, colors, colored)
+        if foliage and not colored.all():
+            from city_plants import shade
+            leaf_tone, filled = shade(flat, colors, colored, foliage, leaf_tone)
+            inferred += filled
+            colored[:] = True
         neutral += len(flat)-np.count_nonzero(colored)
         img[band][mask] = (np.clip(colors, 0, 1)*255+.5).astype(np.uint8)
 
@@ -231,6 +237,7 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
     return Image.fromarray(img), dict(triangles=len(geometry[1]), vertices=len(geometry[0]),
                                       photo_coverage=photo_hits/total, orthophoto_coverage=ortho_hits/total,
                                       texture_size=texture_size, neutral_coverage=neutral/total,
+                                      inferred_foliage_color=inferred/total,
                                       inferred_window_coverage=window_hits/total,
                                       cuda_color_texels=sum(tree.cuda_hits for _, tree, _, _ in sources))
 

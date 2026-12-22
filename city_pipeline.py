@@ -8,9 +8,10 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from city_ai import KINDS, instance_model, shape_features, roof_groups
-from city_models import Incomplete, house, radial_object, terrain
+from city_models import Incomplete, radial_object, terrain
 from city_preview import ClassMap
 from city_categories import collection_path, dimensions
+from city_sections import buildings, is_large_roof
 from city_quality import GroundIndex, check_mesh, scan_support
 from city_trace import SHEET, TraceIds, describe_candidate, largest, lost_buildings, save_sheet
 from cleanup import keep_returns
@@ -65,6 +66,20 @@ def _identify(points, ground, threshold, layer=None):
                             building_score=round(float(score[1]), 4))
         raise
     return kind, round(float(score[best]), 4), grade
+
+
+def _classify(points, ground, threshold, layer):
+    """A broad measured roof is a building even outside the classifier's training sizes."""
+    try:
+        return (*_identify(points, ground, threshold, layer), False)
+    except Incomplete as exc:
+        if layer != 2 or len(ground) < 12:
+            raise
+        near = cKDTree(ground[:, :2]).query(np.median(points[:, :2], axis=0), k=12)[1]
+        grade = float(np.median(ground[near, 2]))
+        if not is_large_roof(points, grade, 150., classified=False):
+            raise
+        return 'building', exc.evidence['building_score'], grade, True
 
 
 def _plausible(kind, points, grade, base_distance):
@@ -133,7 +148,7 @@ def split(args, work):
             if keep.sum() < args.min_samples:
                 raise Incomplete('too few returns', kept_returns=int(keep.sum()))
             xyz, rgb, valid = xyz[keep], rgb[keep], valid[keep]
-            kind, score, grade = _identify(xyz, ground, args.confidence, layer)
+            kind, score, grade, broad = _classify(xyz, ground, args.confidence, layer)
             # Correct canopy proposals from the point pass before fitting.
             if kind == 'building':
                 groups = roof_groups(xyz, ground, info['voxel'])
@@ -152,7 +167,7 @@ def split(args, work):
                 try:
                     if len(points) < args.min_samples:
                         raise Incomplete('too few instance samples')
-                    kind, score, grade = _identify(points, ground, args.confidence, layer)
+                    kind, score, grade, broad = _classify(points, ground, args.confidence, layer)
                 except Incomplete as exc:
                     _reject(info, 'classify', f'group_{number}_{part}', exc, source)
                     continue
@@ -163,6 +178,8 @@ def split(args, work):
                                                  confidence=score, grade=grade, samples=len(points),
                                                  **{'class': kind}))
             local = {}
+            if broad:
+                info['objects'][-1]['roof_evidence'] = True
             if kind == 'building':
                 low, high = points[:, :2].min(0)-12., points[:, :2].max(0)+12.
                 local['ground'] = ground[((ground[:, :2] >= low) & (ground[:, :2] <= high)).all(axis=1)]
@@ -191,6 +208,7 @@ def _ground(folder, tiles):
 
 def _candidate(work, info, item, model, xyz, rgb, valid, facade=None):
     v, f, uv, stats = model
+    stats = dict(stats)
     name = item['name']
     item.update(stats, triangles=len(f), lods=[], samples=len(xyz))
     item['collections'] = collection_path(item['class'], v if item['class'] == 'building' else xyz, item)
@@ -231,13 +249,20 @@ def reconstruct(args, work):
             xyz = data['xyz']
             try:
                 if kind == 'building':
-                    result = house(xyz, data['ground'], info['voxel'], args.triangle_budget)
-                    item['reconstruction'] = 'RBF roof and facade fields'
+                    solids = buildings(xyz, data['ground'], item['grade'], info['voxel'], args.triangle_budget)
+                    for part, (result, keep, extra) in enumerate(solids):
+                        method = extra.pop('method', 'RBF roof and facade fields')
+                        section = item | extra | dict(reconstruction=method)
+                        if part:
+                            section.update(name=f'{name}_{part}', trace_id=f'{item["trace_id"]}.{part}',
+                                           parent=item['trace_id'])
+                        _candidate(work, local, section, result[:4], xyz[keep], data['colors'][keep],
+                                   data['valid'][keep], result[4])
                 else:
                     result = radial_object(xyz, kind, item['grade'], info['voxel'], args.triangle_budget)
-                    item['reconstruction'] = ('RBF radial field' if kind in ('tree', 'shrub')
+                    item['reconstruction'] = ('Leaf clumps on scan returns' if kind in ('tree', 'shrub')
                                               else 'RBF cross sections')
-                _candidate(work, local, item, result[:4], xyz, data['colors'], data['valid'], result[4])
+                    _candidate(work, local, item, result[:4], xyz, data['colors'], data['valid'], result[4])
             except Incomplete as exc:
                 _reject(local, 'reconstruct', name, exc, item)
         return local
@@ -274,7 +299,7 @@ def verify(args, work):
         try:
             if kind not in (*KINDS[1:], 'ground', 'road') or not item.get('surface_units'):
                 raise Incomplete('no classified model')
-            if solid and item['confidence'] < info['confidence_threshold']:
+            if solid and item['confidence'] < info['confidence_threshold'] and not item.get('roof_evidence'):
                 raise Incomplete('low confidence')
             with np.load(source/(name+'.npz')) as mesh:
                 verts, faces = check_mesh(mesh['verts'], mesh['faces'], mesh['uv'], solid=solid)

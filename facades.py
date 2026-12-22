@@ -82,7 +82,8 @@ def _runs(xy, edges, tolerance, counts):
                 cut = int(np.maximum(error, backward)[1:-1].argmax())+1
                 pending.extend((ids[:cut+1], ids[cut:]))
                 continue
-            if np.any(np.diff(along) <= 0):
+            # Columns closer than a centimetre would merge into one vertex.
+            if np.any(np.diff(along) < .01):
                 distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
                 along = .9*np.maximum.accumulate(np.clip(along, 0, width)) + .1*width*distance/distance[-1]
             yield ids, along, normal

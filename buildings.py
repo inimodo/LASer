@@ -225,9 +225,8 @@ def facade_mask(points, roof):
     return points[:, 2] < roof[nearest, 2]-.35
 
 
-def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None,
-                   clean=False, infer_windows=False, field=None):
-    """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
+def _sampled_roof(points, ground, voxel, guided, budget, clean, field):
+    """Triangulate the upper returns and separate eaves that touch at a corner."""
     roof = _roof_samples(points, voxel, guided, dense=field is not None)
     if roof is None:
         return None
@@ -269,6 +268,20 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
             copies = incident >= original
             inside = roof[faces[first[copies]//3]].mean(axis=1)
             roof[incident[copies]] += .025*(inside-roof[incident[copies]])
+    return roof, faces, area, roof_stats, regular
+
+
+def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=40000, refinement=None,
+                   clean=False, infer_windows=False, field=None, surface=None):
+    """Return one indexed roof + wall mesh, or None for a non-roof-like segment."""
+    if surface is not None:
+        roof, faces, area, roof_stats = surface
+        roof, faces, regular = roof.copy(), faces.copy(), None
+    else:
+        result = _sampled_roof(points, ground, voxel, guided, budget, clean, field)
+        if result is None:
+            return None
+        roof, faces, area, roof_stats, regular = result
     roof_data = roof.copy() if field is not None else None
     sides = points[facade_mask(points, roof)] if guided else ()
     if guided and infer_windows and len(ground) >= 6:

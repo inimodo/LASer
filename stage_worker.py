@@ -455,12 +455,15 @@ def bake_batch(args, work, info, atlas, preview=True):
                 support = support[0], support[1], np.zeros_like(support[2])
             resolution = texture_resolution(asset, support[0], args.texture_size,
                                             getattr(args, 'adaptive_textures', False))
+            if 'atlas_columns' in asset:
+                # Each leaf triangle needs a few texels of its own.
+                resolution = max(resolution, min(2048, args.texture_size, 2**int(np.ceil(np.log2(5*asset['atlas_columns'])))))
             for name, level, target in variants(asset):
                 size = max(256, resolution // (2 ** level))
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,
                                             size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4),
                                             rasterizer=atlas, facade=facade, windows=asset.get('window_layout'),
-                                            neutral_uv=asset.get('neutral_uv'))
+                                            neutral_uv=asset.get('neutral_uv'), foliage=asset.get('foliage'))
                 target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
                 if preview and i == 1 and level == 0:

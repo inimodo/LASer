@@ -32,7 +32,7 @@ Install Python 3.15.3 x64 and Blender 4.x or 5.x. Run `setup_windows.cmd`, resta
 
 **Missing building?** Check **03** for its classification, **04** for wall coverage and **05** for rejection reasons and the **rejections.png** overlay. In Blender, open **LASer manifest.json** in the Text Editor and **classes.png** in the Image Editor.
 
-**Code map** · Start with `city_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_quality.py` for acceptance, `city_trace.py` for rejection tracing and `blender_export.py` for scene assembly.
+**Code map** · Start with `city_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_sections.py` for roof recovery, `city_plants.py` for vegetation, `city_quality.py` for acceptance, `city_trace.py` for rejection tracing and `blender_export.py` for scene assembly.
 
 ---
 
@@ -51,7 +51,7 @@ Up to four CPU workers fit objects in parallel. NVIDIA Warp can divide texture b
 
 - **Establish a Graz baseline.** Mark the university, nearby houses and trees on one private crop. Compare Detailed and Maximum from identical cameras. Count missed buildings, false detections and detached parts.
 - **Trace every rejection · implemented.** Candidates keep a survey-position ID through every stage. **rejections.png** overlays point labels, outline, nearby ground returns and the reason. Use it to explain misses in the Graz baseline. See `city_trace.py` and the [guide](guide.md#diagnose-missing-buildings).
-- **Rebuild complex roofs in sections.** Fit the central pavilion and side wings separately. Join edges only where scans support them. Preserve courtyards and repeat all solid checks.
+- **Rebuild complex roofs in sections · partly implemented.** `city_sections.py` recovers large roofs whose detailed shell fails. Still to do: fit the central pavilion and side wings separately. Join edges only where scans support them. Preserve courtyards and repeat all solid checks.
 - **Improve classification.** Fine-tune a local Point Transformer on corrected labels for stonework, foliage and vehicles. Evaluate it on streets excluded from training.
 
 ### 2 · Sharpen architectural detail and color
