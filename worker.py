@@ -72,6 +72,17 @@ def _las_chunks(paths):
                 yield pts, cl, rgb, rgb_valid
 
 
+def return_chunks(paths):
+    """Positions, classes and return numbers for the aerial network."""
+    import laspy
+    for path in paths:
+        with laspy.open(path) as reader:
+            for chunk in reader.chunk_iterator(500_000):
+                xyz = np.column_stack((chunk.x, chunk.y, chunk.z)).astype(float)
+                returns = np.column_stack((chunk.return_number, chunk.number_of_returns)).astype(np.float32)
+                yield xyz, np.asarray(chunk.classification, np.uint8), returns
+
+
 def load_tiles(source, spool, tile_size, voxel, max_points, *, cache=None, metadata=None, options=None, grade_index=None):
     info = metadata if metadata is not None else {}
     cache = cache or spool

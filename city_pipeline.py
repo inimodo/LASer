@@ -7,6 +7,7 @@ import shutil
 import numpy as np
 from scipy.spatial import cKDTree
 
+from aerial_ai import NetworkEvidence
 from city_ai import KINDS, instance_model, shape_features, roof_groups
 from city_models import Incomplete, radial_object, terrain
 from city_preview import ClassMap
@@ -27,6 +28,8 @@ def _counts(items):
     return ' · '.join(f'{name} {n}' for name, n in sorted(Counter(items).items())) or 'None'
 
 
+NETWORK_SHARE = .75
+EXPECTED = {2: ('building',), 3: ('tree', 'shrub')}
 TRACE = ('trace_id', 'parent', 'point_layer', 'center_xyz', 'samples', 'source_tiles', 'footprint_m2',
          'outline_near_ground', 'class', 'confidence')
 
@@ -39,12 +42,15 @@ def _reject(info, stage, name, reason, item=()):
     info['rejected'].append(entry)
 
 
+def _local_grade(points, ground):
+    distance, ix = cKDTree(ground[:, :2]).query(np.median(points[:, :2], axis=0), k=12)
+    return float(np.median(ground[ix, 2])), distance[0]
+
+
 def _identify(points, ground, threshold, layer=None):
     if len(ground) < 12:
         raise Incomplete('no local ground')
-    center = np.median(points[:, :2], axis=0)
-    distance, ix = cKDTree(ground[:, :2]).query(center, k=12)
-    grade = float(np.median(ground[ix, 2]))
+    grade, base_distance = _local_grade(points, ground)
     features = shape_features(points, grade)
     score = instance_model().predict(features)
     # Long vehicles and low outbuildings overlap in the extended model.
@@ -60,7 +66,7 @@ def _identify(points, ground, threshold, layer=None):
     try:
         if not best or score[best] < threshold:
             raise Incomplete('unknown or low confidence', threshold=threshold)
-        _plausible(kind, points, grade, distance[0])
+        _plausible(kind, points, grade, base_distance)
     except Incomplete as exc:
         exc.evidence.update(best_class=kind, class_score=round(float(score[best]), 4),
                             building_score=round(float(score[1]), 4))
@@ -68,18 +74,31 @@ def _identify(points, ground, threshold, layer=None):
     return kind, round(float(score[best]), 4), grade
 
 
-def _classify(points, ground, threshold, layer):
-    """A broad measured roof is a building even outside the classifier's training sizes."""
+def _classify(points, ground, threshold, layer, evidence=0.):
+    """Class, score, grade and the evidence that replaced a low object score.
+
+    A broad measured roof is a building even outside the classifier's training sizes. A group
+    that the pretrained aerial network clearly labels keeps that class. Metric limits still apply.
+    """
+    trusted = evidence >= NETWORK_SHARE
     try:
-        return (*_identify(points, ground, threshold, layer), False)
+        kind, score, grade = _identify(points, ground, threshold, layer)
+        if not trusted or kind in EXPECTED[layer]:
+            return kind, score, grade, {}
+        score = 0.
     except Incomplete as exc:
-        if layer != 2 or len(ground) < 12:
+        if layer not in EXPECTED or len(ground) < 12:
             raise
-        near = cKDTree(ground[:, :2]).query(np.median(points[:, :2], axis=0), k=12)[1]
-        grade = float(np.median(ground[near, 2]))
-        if not is_large_roof(points, grade, 150., classified=False):
+        score = exc.evidence.get('building_score', 0.) if layer == 2 else 0.
+        grade = _local_grade(points, ground)[0]
+        if not trusted and not (layer == 2 and is_large_roof(points, grade, 150., classified=False)):
             raise
-        return 'building', exc.evidence['building_score'], grade, True
+    grade, distance = _local_grade(points, ground)
+    kind = 'building'
+    if layer == 3:
+        kind = 'tree' if np.percentile(points[:, 2], 99)-grade >= 2.6 else 'shrub'
+    _plausible(kind, points, grade, distance)
+    return kind, score, grade, dict(network_evidence=round(evidence, 3)) if trusted else dict(roof_evidence=True)
 
 
 def _plausible(kind, points, grade, base_distance):
@@ -131,6 +150,7 @@ def split(args, work):
     info.update(objects=[], rejected=[], confidence_threshold=args.confidence,
                 object_spacing_m=args.object_spacing, min_samples=args.min_samples, warnings=[])
     index = ObjectIndex(keys, args, work)
+    evidence = NetworkEvidence(args.tiles_folder)
     preview = ClassMap(info)
     counts = Counter()
     ids_at = TraceIds(info['origin_lidar_xyz'])
@@ -148,7 +168,7 @@ def split(args, work):
             if keep.sum() < args.min_samples:
                 raise Incomplete('too few returns', kept_returns=int(keep.sum()))
             xyz, rgb, valid = xyz[keep], rgb[keep], valid[keep]
-            kind, score, grade, broad = _classify(xyz, ground, args.confidence, layer)
+            kind, score, grade, broad = _classify(xyz, ground, args.confidence, layer, evidence(layer, xyz))
             # Correct canopy proposals from the point pass before fitting.
             if kind == 'building':
                 groups = roof_groups(xyz, ground, info['voxel'])
@@ -167,7 +187,7 @@ def split(args, work):
                 try:
                     if len(points) < args.min_samples:
                         raise Incomplete('too few instance samples')
-                    kind, score, grade, broad = _classify(points, ground, args.confidence, layer)
+                    kind, score, grade, broad = _classify(points, ground, args.confidence, layer, evidence(layer, points))
                 except Incomplete as exc:
                     _reject(info, 'classify', f'group_{number}_{part}', exc, source)
                     continue
@@ -177,9 +197,8 @@ def split(args, work):
             info['objects'].append(source | dict(name=name, tile=tiles[0], source_tiles=tiles,
                                                  confidence=score, grade=grade, samples=len(points),
                                                  **{'class': kind}))
+            info['objects'][-1].update(broad)
             local = {}
-            if broad:
-                info['objects'][-1]['roof_evidence'] = True
             if kind == 'building':
                 low, high = points[:, :2].min(0)-12., points[:, :2].max(0)+12.
                 local['ground'] = ground[((ground[:, :2] >= low) & (ground[:, :2] <= high)).all(axis=1)]
@@ -299,7 +318,8 @@ def verify(args, work):
         try:
             if kind not in (*KINDS[1:], 'ground', 'road') or not item.get('surface_units'):
                 raise Incomplete('no classified model')
-            if solid and item['confidence'] < info['confidence_threshold'] and not item.get('roof_evidence'):
+            if solid and item['confidence'] < info['confidence_threshold'] and not (
+                    item.get('roof_evidence') or item.get('network_evidence')):
                 raise Incomplete('low confidence')
             with np.load(source/(name+'.npz')) as mesh:
                 verts, faces = check_mesh(mesh['verts'], mesh['faces'], mesh['uv'], solid=solid)

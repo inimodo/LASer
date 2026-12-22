@@ -113,7 +113,7 @@ class LASerRuntime(_Stage):
         summary = [backend, 'Worker Python: ' + versions[0]]
         if len(versions) > 1:
             summary.append('Geometry Python: ' + versions[1])
-        summary.extend(line for line in lines if line.startswith(('Blender:', 'Available CPU threads:', 'Atlas device:', 'Baking device ')))
+        summary.extend(line for line in lines if line.startswith(('Blender:', 'Available CPU threads:', 'Atlas device:', 'Aerial model:', 'Baking device ')))
         summary.append(f'Log: {log}')
         if gpu:
             distro = wsl_distro.strip()

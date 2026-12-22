@@ -33,6 +33,8 @@ if not failed and not a.geometry and not a.require_ai:
     atlas = TextureRasterizer('Auto')
     print('Available CPU threads:', cpu_threads())
     print('Atlas device:', atlas.name, atlas.reason)
+    from aerial_weights import verified, weights_path
+    print('Aerial model:', 'IGN FRACTAL RandLA-Net' if verified(weights_path()) else 'not installed. Rerun setup_windows.cmd')
     from parallel_work import cuda_cards
     for ordinal, count in cuda_cards('Auto'):
         import warp as wp

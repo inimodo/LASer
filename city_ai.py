@@ -226,8 +226,11 @@ def _grade(xyz, known):
     return ground[tuple(cells.T)]
 
 
-def classify(xyz, codes, grade_index=None):
-    """Separate semantic layers. LAS labels are evidence, never automatic admission."""
+def classify(xyz, codes, grade_index=None, aerial=None):
+    """Separate semantic layers. LAS labels are evidence, never automatic admission.
+
+    aerial holds optional class probabilities of the pretrained network for each point.
+    """
     from instances import classify_drone
     if len(xyz) < 40:
         return np.zeros(len(xyz), np.uint8), np.empty((0, 2), np.int32)
@@ -312,6 +315,10 @@ def classify(xyz, codes, grade_index=None):
     stacked = attach_walls(xyz, height, layer, flat, scatter, above)
     if len(stacked):
         links = np.vstack((links, stacked))
+    if aerial is not None:
+        from aerial_ai import fuse
+        layer = fuse(layer, codes, aerial, height)
+        links = links[np.all(layer[links] == 2, axis=1)]
     return layer, links
 
 

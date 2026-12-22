@@ -12,6 +12,8 @@
 
 Open **[laser_city.json](workflows/laser_city.json)**. In **00**, select a metric scan with complete roofs and nearby ground. Start with **Detailed**. Try **Maximum** on a dense crop for finer sampling and textures up to 8192 px. Leave the imagery fields blank unless you have aligned photos.
 
+Unlabelled scans use a pretrained aerial network that setup installs. Node **02** reports it as **IGN FRACTAL RandLA-Net**.
+
 Check **03** for classified objects, **04** for measured wall coverage and **05** for accepted models and exclusion reasons. Run **07** to save. Windows and cornices need side returns. Hidden surfaces are estimates.
 
 ### Mobile LAS or ROS1 bag

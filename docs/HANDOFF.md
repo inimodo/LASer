@@ -7,7 +7,7 @@ LASer is a local ComfyUI tool for Windows 11. It turns aerial and mobile LiDAR i
 ### What works today
 
 **City · laser_city.json**<br>
-For aerial LAS/LAZ, local neural networks trained on synthetic examples classify points and objects using scan geometry and available LAS labels. The workflow joins objects across tiles, shares ground estimates beneath large roofs and reserves triangles for facade detail.
+For aerial LAS/LAZ, a network pretrained on real aerial scans labels unclassified points, and local networks trained on synthetic examples classify objects using scan geometry and available LAS labels. The workflow joins objects across tiles, shares ground estimates beneath large roofs and reserves triangles for facade detail.
 
 **Street · laser_scene.json**<br>
 Use mobile LAS/LAZ or ROS1 `.bag`. LASer aligns PointCloud2 frames. For raw Ouster packets, it reads the matching sensor JSON and estimates motion. Street can preserve an open facade when the car never saw the roof. Reflectivity provides grayscale shading.
@@ -32,7 +32,7 @@ Install Python 3.15.3 x64 and Blender 4.x or 5.x. Run `setup_windows.cmd`, resta
 
 **Missing building?** Check **03** for its classification, **04** for wall coverage and **05** for rejection reasons and the **rejections.png** overlay. In Blender, open **LASer manifest.json** in the Text Editor and **classes.png** in the Image Editor.
 
-**Code map** · Start with `city_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_sections.py` for roof recovery, `city_plants.py` for vegetation, `city_quality.py` for acceptance, `city_trace.py` for rejection tracing and `blender_export.py` for scene assembly.
+**Code map** · Start with `city_ai.py` and `aerial_ai.py` for labels, `city_roofs.py` for roof and wall links, `city_models.py` for geometry, `city_sections.py` for roof recovery, `city_plants.py` for vegetation, `city_quality.py` for acceptance, `city_trace.py` for rejection tracing and `blender_export.py` for scene assembly.
 
 ---
 
@@ -52,7 +52,7 @@ Up to four CPU workers fit objects in parallel. NVIDIA Warp can divide texture b
 - **Establish a Graz baseline.** Mark the university, nearby houses and trees on one private crop. Compare Detailed and Maximum from identical cameras. Count missed buildings, false detections and detached parts.
 - **Trace every rejection · implemented.** Candidates keep a survey-position ID through every stage. **rejections.png** overlays point labels, outline, nearby ground returns and the reason. Use it to explain misses in the Graz baseline. See `city_trace.py` and the [guide](guide.md#diagnose-missing-buildings).
 - **Rebuild complex roofs in sections · partly implemented.** `city_sections.py` recovers large roofs whose detailed shell fails. Still to do: fit the central pavilion and side wings separately. Join edges only where scans support them. Preserve courtyards and repeat all solid checks.
-- **Improve classification.** Fine-tune a local Point Transformer on corrected labels for stonework, foliage and vehicles. Evaluate it on streets excluded from training.
+- **Improve classification · partly implemented.** IGN's pretrained aerial network now labels unclassified scans. Still to do: fine-tune a local Point Transformer on corrected labels for stonework, foliage and vehicles. Evaluate it on streets excluded from training.
 
 ### 2 · Sharpen architectural detail and color
 

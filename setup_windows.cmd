@@ -47,6 +47,9 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 "%OUSTER%" -I -c "from ouster.sdk import core, mapping"
 if errorlevel 1 goto failed
+echo Installing the pretrained aerial LiDAR model from IGN, 13 MB, Etalab 2.0 license.
+"%PY%" -E -s -X utf8 "%~dp0aerial_weights.py" --install
+if errorlevel 1 echo The model could not be installed. LASer still runs with its simpler classifier. Rerun setup later.
 "%PY%" -E -s -X utf8 "%~dp0probe.py"
 if errorlevel 1 goto failed
 echo.

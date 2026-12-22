@@ -88,6 +88,21 @@ def tile_preview(path, xyz, labels):
     Image.fromarray(pixels).save(path)
 
 
+def _aerial_network(source, spool, origin):
+    """Run the pretrained network over the whole scan, or say why it does not apply."""
+    from aerial_ai import AerialIndex, MODEL
+    from worker import return_chunks, scan_paths
+    folder = spool/'aerial'
+    folder.mkdir()
+    index = AerialIndex(folder)
+    for xyz, codes, returns in return_chunks(scan_paths(source)):
+        index.add(xyz-origin, codes, returns)
+    reason = index.reason()
+    if reason:
+        return None, reason
+    return index.predict(lambda i, n: progress(i, n, f'{MODEL} window')), ''
+
+
 def tiles(args, work):
     if not 0 <= args.overlap < args.tile_size / 2:
         raise ValueError('Overlap must be less than half the tile size.')
@@ -108,8 +123,13 @@ def tiles(args, work):
         spool = Path(raw)
         origin, keys, count, rgb, crs = load_tiles(source, spool, args.tile_size, args.voxel, args.max_points,
                                                     cache=Path(args.scan_folder), metadata=scan_info, grade_index=grade)
+        aerial, skipped = None, ''
         if grade is not None:
             grade.prepare()
+            aerial, skipped = _aerial_network(source, spool, origin)
+            if aerial is not None:
+                from aerial_ai import NetworkEvidence
+                evidence = NetworkEvidence()
         if not keys:
             raise ValueError('No usable points after removing noise and non-finite coordinates.')
         selected = keys[:args.preview_tiles] if args.preview_tiles else keys
@@ -120,10 +140,13 @@ def tiles(args, work):
             extra = {}
             if city:
                 from city_ai import classify, road_mask
-                labels, links = classify(xyz, cls, grade)
+                votes = None if aerial is None else aerial.query(xyz)
+                labels, links = classify(xyz, cls, grade, votes)
                 extra['codes'] = cls.astype(np.uint8)
                 extra['road'] = road_mask(xyz, cls, colors, valid, labels == 1)
                 owned = np.all(tile_indices(xyz, args.tile_size) == key, axis=1)
+                if votes is not None:
+                    evidence.add(xyz[owned], labels[owned], votes[owned])
                 inferred += int(np.count_nonzero(owned & (cls <= 1) & (labels != 0)))
                 repaired += int(np.count_nonzero(owned & np.isin(cls, [3, 4, 5]) & (labels == 2)))
                 linked += int(np.count_nonzero(owned[np.unique(links[:, 0])]))
@@ -164,9 +187,17 @@ def tiles(args, work):
     if city:
         from city_ai import MODEL, LAYERS
         info.update(classifier=MODEL, layer_counts=dict(zip(LAYERS, counts.values())), road_samples=roads)
-        summary = (f'{MODEL}\n{len(selected)} / {len(keys)} tiles · including overlap\n' +
+        if aerial is not None:
+            from aerial_ai import MODEL as NETWORK
+            info['classifier'] = f'{NETWORK} + {MODEL}'
+            evidence.save(work)
+        elif skipped:
+            info['classifier_note'] = f'Pretrained aerial network not used because {skipped}.'
+        summary = (f'{info["classifier"]}\n{len(selected)} / {len(keys)} tiles · including overlap\n' +
                    ' · '.join(f'{k} {v:,}' for k, v in info['layer_counts'].items()) +
                    f'\n{roads:,} road samples · {repaired:,} vegetation labels reassigned to structures')
+        if skipped:
+            summary += '\n'+info['classifier_note']
     if street:
         summary += '\nStreet LiDAR · vertical surfaces can form buildings without roofs'
     if inferred:

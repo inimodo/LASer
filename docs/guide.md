@@ -20,7 +20,7 @@ $python = "$env:LOCALAPPDATA\LASer\worker-3.15.3\Scripts\python.exe"
 
 ## City AI
 
-Use an aerial LAS/LAZ file or a directory of registered LAS/LAZ files sharing one projected coordinate system in metres. Include the whole roof, all visible walls and surrounding ground. In **00**, select the scan, optional imagery, quality and output folder. Classification uses LiDAR positions, available LAS codes and geometric neighborhoods. Road detection also uses class 11 or sufficiently long neutral strips in scan RGB. Imagery affects texturing only.
+Use an aerial LAS/LAZ file or a directory of registered LAS/LAZ files sharing one projected coordinate system in metres. Include the whole roof, all visible walls and surrounding ground. In **00**, select the scan, optional imagery, quality and output folder. Classification uses LiDAR positions, return numbers, available LAS codes and geometric neighborhoods. Road detection also uses class 11 or sufficiently long neutral strips in scan RGB. Imagery affects texturing only.
 
 | Quality | Voxel | Points per tile or object | Triangles per model | Max texture edge |
 |---|---:|---:|---:|---:|
@@ -29,6 +29,14 @@ Use an aerial LAS/LAZ file or a directory of registered LAS/LAZ files sharing on
 | Maximum | 5 cm | 1,200,000 | 900,000 | 8192 px |
 
 The presets cover the whole input. Detailed is the default. Use Maximum on a dense crop first. Higher limits increase processing time, temporary disk usage and memory. Texture resolution depends on object size and the scene budget. Sparse scans cannot reveal the fine shape of unmeasured features.
+
+**Pretrained aerial network.** `setup_windows.cmd` downloads IGN's [FRACTAL RandLA-Net](https://huggingface.co/IGNF/FRACTAL-LidarHD_7cl_randlanet) (13 MB, [Etalab 2.0](https://github.com/etalab/licence-ouverte/blob/master/open-licence.md)) into `%LOCALAPPDATA%\LASer\models` and checks its published checksum. It was trained on labelled French aerial scans of about 40 points per m². LASer runs it locally on the CPU with NumPy, without PyTorch. Your scan is never uploaded.
+
+- It labels points when at least half the scan has no class. Existing LAS classes keep their own treatment. LASer's local classifier keeps a 20% vote and decides street furniture.
+- It needs return numbers. Without them, or without the weights, City uses only the local classifier and says so in node **02**.
+- It ignores color and intensity. Orthophotos without near-infrared made it worse, and intensity hid some flat roofs.
+- Objects accepted through its evidence carry `network_evidence` in the manifest. All geometry checks still apply.
+- To keep the weights elsewhere, set `LASER_AERIAL_MODEL` to the full file path before running setup and ComfyUI.
 
 ### Diagnose missing buildings
 
@@ -164,6 +172,7 @@ The aerial example has nine closed objects plus ground and a road. The moving dr
 
 ## Upstream references / model licenses
 
+- [FRACTAL-LidarHD_7cl_randlanet](https://huggingface.co/IGNF/FRACTAL-LidarHD_7cl_randlanet) by IGN, Etalab 2.0. Its architecture follows [Myria3D](https://github.com/IGNF/myria3d), BSD 3-Clause.
 - [Ouster SDK](https://github.com/ouster-lidar/ouster-sdk) handles raw packet calibration, frame assembly and local motion estimation.
 - [Rosbags](https://gitlab.com/ternaris/rosbags) reads and writes ROS1 bags under Apache-2.0.
 - [NVIDIA Warp](https://github.com/NVIDIA/warp) supplies native GPU rasterization and scan color lookup. See the [ECW reader section](#ecw-and-geotiff-folders) for separate decoder terms.
