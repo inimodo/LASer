@@ -17,6 +17,7 @@ from city_quality import GroundIndex, check_mesh, scan_support
 from city_trace import SHEET, TraceIds, describe_candidate, largest, lost_buildings, save_sheet
 from campus_core import tile_indices
 from cleanup import keep_returns
+from facade_layout import RESERVE, add_windows
 from ground_fill import GroundFill
 from instances import ObjectIndex, crowns, tile_path
 from worker import log
@@ -281,8 +282,10 @@ def reconstruct(args, work):
             xyz = data['xyz']
             try:
                 if kind == 'building':
-                    solids = buildings(xyz, data['ground'], item['grade'], info['voxel'], args.triangle_budget)
+                    solids = buildings(xyz, data['ground'], item['grade'], info['voxel'],
+                                       int(RESERVE*args.triangle_budget))
                     for part, (result, keep, extra) in enumerate(solids):
+                        result = add_windows(result, xyz[keep], args.triangle_budget)
                         method = extra.pop('method', 'RBF roof and facade fields')
                         section = item | extra | dict(reconstruction=method)
                         if part:

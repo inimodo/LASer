@@ -11,14 +11,16 @@ WALL = .65       # largest vertical normal component of a wall
 PITCHED = .978   # cosine of 12 degrees
 # Metres covered by one repetition.
 KINDS = dict(plaster=2., roof_tiles=1.8, roof_sheet=2.4, roof_gravel=1.2, asphalt=1.5, grass=2.)
+# Bay and storey in metres. One texture shows four of each, fitted to the wall.
+WINDOWS = dict(windows_classic=(2.9, 3.6), windows_modern=(3.4, 3.3))
 
 
-def _noise(rng, low, high, stretch=1.):
+def _noise(rng, low, high, stretch=1., size=SIZE):
     """Band-limited noise that repeats at the border. Units are cycles per tile."""
-    f = np.fft.fftfreq(SIZE, 1/SIZE)
+    f = np.fft.fftfreq(size, 1/size)
     radius = np.hypot(f[:, None]/stretch, f[None, :])
     band = np.exp(-(radius/high)**2)*(1-np.exp(-(radius/low)**2))
-    wave = np.fft.ifft2(np.fft.fft2(rng.standard_normal((SIZE, SIZE)))*band).real
+    wave = np.fft.ifft2(np.fft.fft2(rng.standard_normal((size, size)))*band).real
     return wave/wave.std()
 
 
@@ -32,8 +34,75 @@ def _pebbles(rng, count):
     return np.sqrt(edge).reshape(SIZE, SIZE), rng.standard_normal(count)[near[:, 0]].reshape(SIZE, SIZE)
 
 
+def _windows(kind):
+    """Four bays and storeys of recessed windows with varied glass, blinds and curtains."""
+    size, rng = 2*SIZE, np.random.default_rng(50+list(WINDOWS).index(kind))
+    bay, storey = WINDOWS[kind]
+    grain = _noise(rng, 160, 800, size=size)
+    height = .0005*grain
+    color = np.repeat((1+.02*grain+.03*_noise(rng, 2, 12, size=size))[..., None], 3, axis=2)
+    rough = np.full((size, size), .88)
+    x = (np.arange(size)+.5)/size*4*bay
+    y = (np.arange(size)[::-1]+.5)/size*4*storey
+
+    def box(left, right, low, high, *, depth=None, tone=None, shine=None):
+        area = np.ix_((y > low) & (y < high), (x > left) & (x < right))
+        if depth is not None:
+            height[area] = depth
+        if tone is not None:
+            color[area] = tone
+        if shine is not None:
+            rough[area] = shine
+
+    classic = kind == 'windows_classic'
+    half, sill, head, frame = (.58, .85, 2.85, .07) if classic else (1.05, .95, 2.45, .05)
+    white = (1.55, 1.55, 1.52) if classic else (.42, .43, .45)
+    for i in range(4):
+        for j in range(4):
+            c, z = (i+.5)*bay, j*storey
+            if classic:
+                # Plain surround, a small cornice and a sill.
+                box(c-half-.16, c+half+.16, z+sill, z+head+.16, depth=.035, tone=(1.18, 1.17, 1.14))
+                box(c-half-.24, c+half+.24, z+head+.16, z+head+.30, depth=.10, tone=(1.22, 1.21, 1.18))
+                box(c-half-.24, c+half+.24, z+head+.12, z+head+.16, tone=(.62, .61, .60))
+            box(c-half-.10, c+half+.10, z+sill-.08, z+sill, depth=.07, tone=(1.2, 1.2, 1.18))
+            box(c-half-.10, c+half+.10, z+sill-.13, z+sill-.08, tone=(.66, .65, .64))
+            box(c-half, c+half, z+sill, z+head, depth=-.10, tone=white, shine=.45)
+            if classic:
+                bars = [(c-half, c, z+sill, z+2.15), (c, c+half, z+sill, z+2.15), (c-half, c+half, z+2.15, z+head)]
+            else:
+                bars = [(c-half, c-.25, z+sill, z+head), (c-.25, c+half, z+sill, z+head)]
+            shade, blind = rng.uniform(.10, .24), rng.random()
+            drop = rng.uniform(.25, .75) if blind < .3 else 0.
+            for left, right, low, high in bars:
+                left, right, low, high = left+frame, right-frame, low+frame, high-frame
+                area = np.ix_((y > low) & (y < high), (x > left) & (x < right))
+                rise = ((y[(y > low) & (y < high)]-low)/(high-low))[:, None, None]
+                # Reflected sky above and a darker room below.
+                color[area] = shade*np.array([.80, .95, 1.12])*(.65+.75*rise)
+                height[area], rough[area] = -.125, .07
+                if blind > .62:
+                    fold = 1+.10*np.sin(x[(x > left) & (x < right)]*70+i)
+                    inner = (.42+.25*rng.random())*fold[None, :, None]*np.array([1.03, 1., .94])
+                    mask = abs(x[(x > left) & (x < right)]-c) > .55*half
+                    color[area] = np.where(mask[None, :, None], inner*(.8+.2*rise), color[area])
+                bottom = z+head-drop*(head-sill)
+                if drop and bottom < high:
+                    slat = .62+.10*np.sin(y*90)
+                    rows = (y > max(low, bottom)) & (y < high)
+                    color[np.ix_(rows, (x > left) & (x < right))] = slat[rows][:, None, None]
+            # Shadow below the head and beside the reveal.
+            for strip, dark in ((.05, .45), (.12, .75)):
+                color[np.ix_((y > z+head-strip) & (y < z+head), abs(x-c) < half)] *= dark
+            color[np.ix_((y > z+sill) & (y < z+head), (x > c-half) & (x < c-half+.05))] *= .6
+    return color, rough, height, (4*bay/size, 4*storey/size)
+
+
 def texture(kind):
     """Return color factor plus roughness as RGBA, and a normal map. Both repeat."""
+    if kind in WINDOWS:
+        color, rough, height, (across, up) = _windows(kind)
+        return _encode(np.clip(color, 0, 2), rough, height, across, up)
     rng = np.random.default_rng(list(KINDS).index(kind))
     y, x = (np.indices((SIZE, SIZE))+.5)/SIZE
     y = 1-y  # V points up
@@ -77,10 +146,14 @@ def texture(kind):
     # A mean of one keeps the measured color of the atlas.
     color = np.clip(shade[..., None], .2, 1.9)*(1+tint)
     color = np.clip(color/color.mean(axis=(0, 1)), 0, 2)
+    return _encode(color, rough, height, KINDS[kind]/SIZE, KINDS[kind]/SIZE)
+
+
+def _encode(color, rough, height, across, up):
     detail = np.dstack((color/2, np.clip(rough, .05, 1)))
-    step = KINDS[kind]/SIZE
-    dx = (np.roll(height, -1, 1)-np.roll(height, 1, 1))/(2*step)
-    dy = (np.roll(height, 1, 0)-np.roll(height, -1, 0))/(2*step)
+    # A reveal is steeper than a normal map can show. Limit the slope.
+    dx = np.clip((np.roll(height, -1, 1)-np.roll(height, 1, 1))/(2*across), -1.5, 1.5)
+    dy = np.clip((np.roll(height, 1, 0)-np.roll(height, -1, 0))/(2*up), -1.5, 1.5)
     normal = np.dstack((-dx, -dy, np.ones_like(dx)))
     normal /= np.linalg.norm(normal, axis=2, keepdims=True)
     return tuple(Image.fromarray((np.clip(a, 0, 1)*255+.5).astype(np.uint8)) for a in (detail, normal*.5+.5))
@@ -108,7 +181,7 @@ def _local(values, weight, xy, cell):
     return np.column_stack([np.bincount(ix, column*(weight+1.e-9))/total for column in values.T])[ix]
 
 
-def assign(vertices, faces, uv, image, kind):
+def assign(vertices, faces, uv, image, kind, layout=None):
     """Return material names, one index per face, detail UVs per corner and areas in m2."""
     if kind not in ('building', 'ground', 'road'):
         return None
@@ -122,7 +195,7 @@ def assign(vertices, faces, uv, image, kind):
     x = np.clip(at[:, 0].astype(int), 0, image.width-1)
     y = np.clip((image.height-at[:, 1]).astype(int), 0, image.height-1)
     rgb = pixels[y, x].astype(float)
-    names = list(KINDS)
+    names = [*KINDS, *WINDOWS]
     chosen = np.zeros(len(faces), int)
     up = np.zeros((len(faces), 3))
     right = np.zeros((len(faces), 3))
@@ -157,8 +230,14 @@ def assign(vertices, faces, uv, image, kind):
             angle = _directions(np.arctan2(normal[wall, 1], normal[wall, 0]), twice[wall])
             up[wall] = 0, 0, 1
             right[wall] = np.c_[-np.sin(angle), np.cos(angle), np.zeros(len(angle))]
-    scale = np.array(list(KINDS.values()))[chosen]
+    scale = np.array([*KINDS.values(), *[1.]*len(WINDOWS)])[chosen]
     detail = np.stack([(corners*axis[:, None]).sum(axis=2)/scale[:, None] for axis in (right, up)], axis=2)
+    if layout and kind == 'building':
+        from facade_layout import coordinates, locate
+        row = locate(layout, middle, normal)
+        on = row >= 0
+        chosen[on] = names.index(layout['style'])
+        detail[on] = coordinates(layout, row[on], corners[on])
     # Whole repetitions cancel out. Smaller numbers keep float32 precise.
     used, slots = np.unique(chosen, return_inverse=True)
     detail -= np.floor(detail.reshape(-1, 2).mean(axis=0))

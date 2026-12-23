@@ -53,6 +53,10 @@ Run an individual report branch to inspect a checkpoint. Increase its revision t
 
 **Materials.** Buildings and terrain get repeating detail for plaster, roof tiles, sheet roofs, gravel, asphalt or grass on top of the baked color. LASer generates the textures locally. The kind is a guess from slope and color, listed as `inferred_materials_m2`. Walls without color take the measured tone of the same building, or a default plaster tone. The manifest reports that share as `inferred_wall_color`. Each kind is one shared node group in Blender, so one edit changes the whole scene. Use Material Preview or Rendered mode to see it. Direct FBX or glTF export may not carry the groups. Bake them first.
 
+**Inferred windows.** Walls without enough returns get a repeating window texture. Pitched roofs select a classic style, flat roofs a modern one. Bays and storeys are whole numbers fitted to each wall. Buildings below 30 m², sheds, walls with returns on more than 35% of their area and bays with measured relief stay plain. These windows are invented. The manifest lists `inferred_windows` and `facade_layout`. To hide them all, open the node group **LASer windows classic** or **LASer windows modern** and set **Show inferred windows** to 0.
+
+**Chimneys.** Small raised groups surrounded by roof become upright boxes, counted in `chimney_boxes`.
+
 **Closed terrain.** Gaps below vehicles, plants and excluded objects are bridged from measured ground up to 12 m away. The manifest reports the area per surface as `inferred_ground_m2`. Inferred ground never counts as contact for an object. Terrain still ends where the scan ends.
 
 **Recovered roofs.** If the detailed shell of a large, mostly planar roof fails, LASer first ignores returns hidden inside the building. It then rebuilds the roof on a regular grid, one closed solid per connected section. The manifest records the original problem in `detailed_failure` and the method as `Gridded roof section`. Enclosed roof holes up to 40 m² without ground returns are filled as inferred roof. A roof over 150 m² can also count as a building when the classifier is unsure, marked `roof_evidence`.

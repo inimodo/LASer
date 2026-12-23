@@ -115,11 +115,32 @@ def surface_group(kind, folder):
     product.operation = 'MULTIPLY'
     normal = node('ShaderNodeNormalMap', 100, -300)
     normal.uv_map = DETAIL_UV
-    links.new(pictures[0].outputs['Color'], double.inputs[0])
+    color, roughness = pictures[0].outputs['Color'], pictures[0].outputs['Alpha']
+    if kind.startswith('windows'):
+        # One switch hides these inferred windows in the whole scene.
+        switch = node('ShaderNodeValue', -800, 300)
+        switch.name = switch.label = 'Show inferred windows'
+        switch.outputs[0].default_value = 1.
+        plain = node('ShaderNodeVectorMath', -330, 0)
+        plain.operation = 'SUBTRACT'
+        plain.inputs[1].default_value = (.5, .5, .5)
+        blend = node('ShaderNodeVectorMath', -230, 0)
+        blend.operation = 'MULTIPLY_ADD'
+        blend.inputs[2].default_value = (.5, .5, .5)
+        matte = node('ShaderNodeMapRange', 100, 0)
+        matte.inputs['To Min'].default_value = .88
+        links.new(color, plain.inputs[0])
+        links.new(plain.outputs[0], blend.inputs[0])
+        links.new(switch.outputs[0], blend.inputs[1])
+        links.new(switch.outputs[0], matte.inputs['Value'])
+        links.new(roughness, matte.inputs['To Max'])
+        links.new(switch.outputs[0], normal.inputs['Strength'])
+        color, roughness = blend.outputs[0], matte.outputs[0]
+    links.new(color, double.inputs[0])
     links.new(source.outputs['Color'], product.inputs[0])
     links.new(double.outputs[0], product.inputs[1])
     links.new(product.outputs[0], target.inputs['Color'])
-    links.new(pictures[0].outputs['Alpha'], target.inputs['Roughness'])
+    links.new(roughness, target.inputs['Roughness'])
     links.new(pictures[1].outputs['Color'], normal.inputs['Color'])
     links.new(normal.outputs['Normal'], target.inputs['Normal'])
     return group

@@ -593,7 +593,7 @@ def export(args, work):
                     surface = None
                     if asset.get('checked'):
                         from surface_materials import assign
-                        surface = assign(*mesh, image, asset['class'])
+                        surface = assign(*mesh, image, asset['class'], asset.get('facade_layout'))
                         if surface:
                             asset['inferred_materials_m2'] = surface[3]
                     writer.add(out / name, *mesh, image, metadata=asset, surface=surface)

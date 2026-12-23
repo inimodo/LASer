@@ -43,6 +43,88 @@ def _needles(roof, spacing):
     return result
 
 
+def _planes(roof, radius=2.):
+    """Robust local roof plane at each sample, as slope x, slope y and height above the sample."""
+    tree = cKDTree(roof[:, :2])
+    fit = np.zeros((len(roof), 3))
+    for start in range(0, len(roof), 5000):
+        q = roof[start:start+5000]
+        d, ix = tree.query(q[:, :2], k=min(len(roof), 90), workers=cpu_threads())
+        delta = roof[ix]-q[:, None]
+        design = np.concatenate((delta[:, :, :2], np.ones((*d.shape, 1))), axis=2)
+        weights = (d < radius).astype(float)
+        for _ in range(6):
+            wt = design.transpose(0, 2, 1)*weights[:, None]
+            plane = np.linalg.solve(wt @ design+np.eye(3)*1.e-6, wt @ delta[:, :, 2:])
+            residual = delta[:, :, 2]-(design @ plane)[:, :, 0]
+            # Returns above the plane count least. A chimney is always above.
+            weights = (d < radius)/(1+(residual/np.where(residual > 0, .06, .25))**2)
+        fit[start:start+len(q)] = plane[:, :, 0]
+    return fit
+
+
+def square_chimneys(roof):
+    """Replace small raised groups by upright boxes. Sampled sides would make them cones."""
+    if len(roof) < 60:
+        return roof, 0
+    planes = _planes(roof)
+    high = np.flatnonzero(planes[:, 2] < -.45)
+    if len(high) < 3:
+        return roof, 0
+    pairs = cKDTree(roof[high, :2]).query_pairs(.6, output_type='ndarray')
+    graph = coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(high),)*2)
+    _, group = connected_components(graph, directed=False)
+    hull = roof[ConvexHull(roof[:, :2]).vertices, :2]
+    edges = hull-np.roll(hull, 1, axis=0)
+    angles = np.arctan2(edges[:, 1], edges[:, 0])
+    frames = [np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]) for t in angles]
+    axes = min(frames, key=lambda frame: np.prod(np.ptp(hull @ frame, axis=0)))
+    local = roof[:, :2] @ axes
+    low = np.setdiff1d(np.arange(len(roof)), high)
+    if len(low) < 20:
+        return roof, 0
+    tree = cKDTree(local[low])
+    remove = np.zeros(len(roof), bool)
+    added, count = [], 0
+    for ids in np.split(high[np.argsort(group, kind='stable')], np.cumsum(np.bincount(group))[:-1]):
+        if len(ids) < 3:
+            continue
+        lo, hi = local[ids].min(axis=0)-.06, local[ids].max(axis=0)+.06
+        size = hi-lo
+        middle = (lo+hi)/2
+        if size.max() > 2.4 or size.min() < .2:
+            continue
+        half = np.maximum(size, .4)/2
+        corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])*half
+        # The roof must continue on all sides. Otherwise this may be an edge or a wall.
+        if (tree.query(middle+corners*(1+.3/half))[0] > .7).any():
+            continue
+        around = low[tree.query_ball_point(middle, half.max()+1.)]
+        design = np.c_[local[around]-middle, np.ones(len(around))]
+        weights = np.ones(len(around))
+        for _ in range(5):
+            plane = np.linalg.lstsq(design*weights[:, None], roof[around, 2]*weights, rcond=None)[0]
+            weights = 1/(1+(abs(design @ plane-roof[around, 2])/.08)**2)
+        if np.median(abs(design @ plane-roof[around, 2])) > .12:
+            continue
+        top = np.percentile(roof[ids, 2], 70)
+        foot = np.c_[corners, np.ones(4)] @ plane
+        if not .4 < top-foot.max() < 4.:
+            continue
+        inside = (abs(local-middle) < half+.18).all(axis=1)
+        if (inside & remove).any():
+            continue
+        steps = np.maximum(1, np.ceil(2*half[[0, 1, 0, 1]]/.3)).astype(int)
+        ring = np.vstack([np.linspace(a, b, n, endpoint=False)
+                          for a, b, n in zip(corners, np.roll(corners, -1, axis=0), steps)])
+        outer = ring*(1+.04/half)
+        added.append(np.c_[(middle+ring) @ axes.T, np.full(len(ring), top)])
+        added.append(np.c_[(middle+outer) @ axes.T, np.c_[outer, np.ones(len(outer))] @ plane])
+        remove |= inside
+        count += 1
+    return (np.vstack((roof[~remove], *added)), count) if count else (roof, 0)
+
+
 def _rings(edges):
     """Follow a directed boundary. Outer rings turn left, holes turn right."""
     following = dict(edges.tolist())
@@ -466,6 +548,8 @@ def _sampled_roof(points, ground, voxel, guided, budget, clean, field):
     if guided and clean:
         from cleanup import stabilize_roof
         stabilize_roof(roof, voxel)
+        if field is not None:
+            roof, chimneys = square_chimneys(roof)
     # The edge test must follow the actual XY grid. Using the original
     # fine voxel here can split a continuous roof at a steep level change.
     grid = spacing if field is not None else voxel
@@ -473,6 +557,8 @@ def _sampled_roof(points, ground, voxel, guided, budget, clean, field):
     if result is None:
         return None
     faces, area, roof_stats = result
+    if field is not None and guided and clean:
+        roof_stats['chimney_boxes'] = chimneys
     if field is not None:
         roof_stats.update(roof_grid_m=round(float(spacing), 4))
     used, remapped = np.unique(faces.ravel(), return_inverse=True)

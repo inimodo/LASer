@@ -39,11 +39,13 @@ With a synthetic lattice crane added to each patch, the previous code produced 3
 
 ## Walls and materials
 
-City walls now follow straightened outlines, and small roof holes no longer become shafts. On 39 real FRACTAL buildings the outline turns 29 instead of 49 degrees per metre. Median distance from returns to the model stays at 8.5 cm. Returns further than 25 cm away rose from 11.0% to 12.2%, partly because small relief patches are now flat. The table above is unchanged. Only about 6% of that wall area has returns.
+City walls now follow straightened outlines, and small roof holes no longer become shafts. On 39 real FRACTAL buildings the outline turns 29 instead of 49 degrees per metre. Median distance from returns to the model stays at 8.5 cm. Returns further than 25 cm away went from 11.0% to 11.2%. The table above is unchanged. Only about 6% of that wall area has returns.
 
-`surface_materials.py` adds locally generated plaster, roof, asphalt and grass detail as shared Blender node groups. Kinds are guesses. A real patch was built, reopened and rendered in Blender 5.3.1. This has not run on Graz. Chimneys still look like cones.
+`surface_materials.py` adds locally generated plaster, roof, asphalt and grass detail as shared Blender node groups. Kinds are guesses. A real patch was built, reopened and rendered in Blender 5.3.1. This has not run on Graz.
 
-Next: photos taken before construction for real facades, windows, then inferred facades marked as such. Google Street View is excluded by its terms.
+`facade_layout.py` adds invented windows to unseen walls, listed as `inferred_windows` and hidden with one switch in Blender. Measured relief stays free of them. Fitting now keeps 8% of the triangle limit for the wall cuts. Small raised roof groups become chimney boxes.
+
+Next: photos taken before construction for real facades. Panoramax listed only 97 open photos for all of Graz. Mapillary needs a token and was not checked. Google Street View is excluded by its terms.
 
 ## Graz baseline
 
@@ -54,7 +56,7 @@ Next: photos taken before construction for real facades, windows, then inferred 
 
 ## Verification
 
-- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 132 tests now run. Without the weights 124 pass and eight skip. The two tests needing weights pass with them installed. The four Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
+- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 139 tests now run. Without the weights 131 pass and eight skip. The two tests needing weights pass with them installed. The four Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
 - ComfyUI 0.49 ran both API graphs on CPU. The synthetic aerial street reopened with nine closed objects, one road and two terrain sections. The moving ROS1 example reopened with a street facade, terrain and a pose log. Both ran without orthophotos. Reopen checks verified the nested collections, packed textures, embedded reports and single-file output.
 - [Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50618733681) passed isolated installation, worker and ComfyUI bridge tests, Blender API and recovery tests, and both launcher runs from outside the repository. Blender 5.3.1 via its Python module reopened both scenes and verified packed content, object paths, hierarchy and report metadata.
 - [Earlier validation](docs/validation.md) covers the large hall, the public AHN3 crop and two-process baking.
