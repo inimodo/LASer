@@ -23,7 +23,7 @@ MIN_LOST_M2 = 20.
 MIN_STRUCTURE_M2 = 5.  # smaller scraps cannot be a missing building section
 PANELS = 12
 SHEET = 'rejections.png'
-LETTERS = {2: 'S', 3: 'V', 4: 'P', 'lost': 'L', 'ground': 'G', 'road': 'R'}
+LETTERS = {2: 'S', 3: 'V', 4: 'P', 'lost': 'L', 'overhead': 'O', 'ground': 'G', 'road': 'R'}
 LAYERS = ('unknown', 'ground', 'structure', 'vegetation', 'street object')
 COLORS = ('#7d8a94', '#3c505c', '#f3aa56', '#57c286', '#be92ed')
 NEAR, FAR = '#4fe3ff', '#ff4d5e'
@@ -111,7 +111,7 @@ def lost_buildings(folder, keys, tile_size, ids):
 
 
 def _structural(entry):
-    building = (entry.get('point_layer') == 'structure' or entry['stage'] == 'label'
+    building = (entry.get('point_layer') == 'structure' or entry['trace_id'][0] == 'L'
                 or entry.get('class') == 'building')
     return building and entry['footprint_m2'] >= MIN_STRUCTURE_M2
 

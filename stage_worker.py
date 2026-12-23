@@ -88,7 +88,7 @@ def tile_preview(path, xyz, labels):
     Image.fromarray(pixels).save(path)
 
 
-def _aerial_network(source, spool, origin):
+def _aerial_network(source, spool, origin, overhead):
     """Run the pretrained network over the whole scan, or say why it does not apply."""
     from aerial_ai import AerialIndex, MODEL
     from worker import return_chunks, scan_paths
@@ -96,7 +96,9 @@ def _aerial_network(source, spool, origin):
     folder.mkdir()
     index = AerialIndex(folder)
     for xyz, codes, returns in return_chunks(scan_paths(source)):
-        index.add(xyz-origin, codes, returns)
+        xyz = xyz-origin
+        keep = ~overhead.mask(xyz)
+        index.add(xyz[keep], codes[keep], returns[keep])
     reason = index.reason()
     if reason:
         return None, reason
@@ -126,7 +128,10 @@ def tiles(args, work):
         aerial, skipped = None, ''
         if grade is not None:
             grade.prepare()
-            aerial, skipped = _aerial_network(source, spool, origin)
+            from overhead import LISTED_RETURNS, Overhead, relabel
+            overhead = Overhead(((key, get_tile(spool, key, args.tile_size, max(args.overlap, 3.), args.voxel,
+                                                args.max_points)[0], None) for key in keys), args.tile_size)
+            aerial, skipped = _aerial_network(source, spool, origin, overhead)
             if aerial is not None:
                 from aerial_ai import NetworkEvidence
                 evidence = NetworkEvidence()
@@ -135,6 +140,9 @@ def tiles(args, work):
         selected = keys[:args.preview_tiles] if args.preview_tiles else keys
         for i, key in enumerate(selected, 1):
             xyz, colors, cls, valid = get_tile(spool, key, args.tile_size, args.overlap, args.voxel, args.max_points)
+            if city:
+                keep = ~overhead.mask(xyz)
+                xyz, colors, cls, valid = xyz[keep], colors[keep], cls[keep], valid[keep]
             labels = laser_classes(cls) if args.segmentation != 'none' else np.zeros_like(cls)
             links = np.empty((0, 2), np.int32)
             extra = {}
@@ -170,6 +178,13 @@ def tiles(args, work):
             np.savez(tile_path(work, key), xyz=xyz, colors=colors, labels=labels, valid=valid,
                      facade_links=links, **extra)
             progress(i, len(selected), f'Tile {key} · {len(xyz):,} samples')
+    removed = 0
+    if city:
+        parts = overhead.parts+relabel(work, selected, args.tile_size)
+        removed = sum(map(len, parts))
+        listed = [part for part in parts if len(part) >= LISTED_RETURNS]
+        if listed:
+            np.savez(work/'overhead.npz', *listed)
     info = dict(origin_lidar_xyz=origin.tolist(), crs=crs, units='metres', blend_axes='Z-up', input_points=count,
                 tile_count=len(keys), selected_tile_count=len(selected), keys=selected,
                 has_rgb=rgb, tile_size=args.tile_size, voxel=args.voxel, max_points=args.max_points,
@@ -196,6 +211,9 @@ def tiles(args, work):
         summary = (f'{info["classifier"]}\n{len(selected)} / {len(keys)} tiles · including overlap\n' +
                    ' · '.join(f'{k} {v:,}' for k, v in info['layer_counts'].items()) +
                    f'\n{roads:,} road samples · {repaired:,} vegetation labels reassigned to structures')
+        info['overhead_samples_removed'] = removed
+        if removed:
+            summary += f'\n{removed:,} returns from cranes, cables or strays set aside'
         if skipped:
             summary += '\n'+info['classifier_note']
     if street:

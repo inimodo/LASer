@@ -15,7 +15,9 @@ from city_categories import collection_path, dimensions
 from city_sections import buildings, is_large_roof
 from city_quality import GroundIndex, check_mesh, scan_support
 from city_trace import SHEET, TraceIds, describe_candidate, largest, lost_buildings, save_sheet
+from campus_core import tile_indices
 from cleanup import keep_returns
+from ground_fill import GroundFill
 from instances import ObjectIndex, crowns, tile_path
 from worker import log
 
@@ -210,6 +212,14 @@ def split(args, work):
         fields, footprints[name] = describe_candidate(name, 0, tiles, xyz, ground)
         fields.update(point_layer=reason.rsplit('labelled ')[-1], samples=returns)
         _reject(info, 'label', name, reason, fields)
+    path = Path(args.tiles_folder)/'overhead.npz'
+    if path.is_file():
+        with np.load(path) as parts:
+            for xyz in parts.values():
+                tiles = np.unique(tile_indices(xyz, info['tile_size']), axis=0)
+                name = ids_at('overhead', xyz)
+                fields, footprints[name] = describe_candidate(name, 0, tiles, xyz, _ground(args.tiles_folder, tiles))
+                _reject(info, 'label', name, 'thin overhead structure, such as a crane', fields)
     np.savez(work/'footprints.npz', **footprints)
     preview.save(work/'preview.png', '03   Classified objects before fitting')
     return (f'Instance MLP · {len(info["objects"])} objects\n{_counts(o["class"] for o in info["objects"])}'
@@ -228,10 +238,12 @@ def _ground(folder, tiles):
 def _candidate(work, info, item, model, xyz, rgb, valid, facade=None):
     v, f, uv, stats = model
     stats = dict(stats)
+    measured = stats.pop('measured_faces', None)
+    known = {} if measured is None else dict(measured=measured)
     name = item['name']
     item.update(stats, triangles=len(f), lods=[], samples=len(xyz))
     item['collections'] = collection_path(item['class'], v if item['class'] == 'building' else xyz, item)
-    np.savez(work/(name+'.npz'), verts=v.astype(np.float32), faces=f.astype(np.int32), uv=uv.astype(np.float32))
+    np.savez(work/(name+'.npz'), verts=v.astype(np.float32), faces=f.astype(np.int32), uv=uv.astype(np.float32), **known)
     extra = {} if facade is None else dict(facade=facade)
     np.savez(work/(name+'_support.npz'), xyz=xyz, colors=rgb, valid=valid, **extra)
     info['candidates'].append(item)
@@ -247,6 +259,7 @@ def reconstruct(args, work):
     sequence = Counter()
     ids_at = TraceIds(info['origin_lidar_xyz'])
     shutil.copyfile(Path(args.objects_folder)/'footprints.npz', work/'footprints.npz')
+    fill = GroundFill(args.tiles_folder, keys)
     for i, key in enumerate(keys, 1):
         with np.load(tile_path(args.tiles_folder, key)) as tile:
             surface = tile['labels'] == 1
@@ -255,7 +268,7 @@ def reconstruct(args, work):
             valid, road = tile['valid'][surface], tile['road'][surface]
         if len(xyz) >= 12:
             for kind, v, f, uv, stats, ix in terrain(xyz, road, key, info['tile_size'], info['voxel'],
-                                                      args.triangle_budget, structures):
+                                                      args.triangle_budget, structures, fill.at(tuple(key))):
                 sequence[kind] += 1
                 item = dict(name=f'{kind}_{sequence[kind]:05d}', tile=key, source_tiles=[key], trace_id=ids_at(kind, v),
                             reconstruction='RBF height field', **{'class': kind})

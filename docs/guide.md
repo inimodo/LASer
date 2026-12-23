@@ -47,6 +47,10 @@ Run an individual report branch to inspect a checkpoint. Increase its revision t
 3. **04** fits per-object radial basis function networks. The roof and underside share a limited triangle allocation to leave room for measured wall relief. A local neural filter refines depth. Inspect mean wall coverage and fitting exclusions. A wide building with only roof measurements still needs inferred walls.
 4. **05** checks the actual mesh for connected edges, winding, closed solids, vertex fans, positive volume, scan support and intersection with accepted ground. The classifier threshold is 0.70. At least 65% of cleaned returns must be supported. A wall sample can land inside a triangle. Stable terrain can extend across a narrow blind strip near a building. Unsupported objects are omitted. Ground and road surfaces stay open.
 
+**Cranes, cables and strays.** Before classification, LASer sets aside narrow structures more than 6 m above everything around them if the scan also shows the roof or street directly below. A second pass with labels handles smaller cables and strays. They are not modelled. Larger ones appear in `rejected` with an ID starting with O, and `overhead_samples_removed` counts the returns. Solid towers and chimneys normally hide what is below them and stay. An open lattice tower with an overhanging top could be removed.
+
+**Closed terrain.** Gaps below vehicles, plants and excluded objects are bridged from measured ground up to 12 m away. The manifest reports the area per surface as `inferred_ground_m2`. Inferred ground never counts as contact for an object. Terrain still ends where the scan ends.
+
 **Recovered roofs.** If the detailed shell of a large, mostly planar roof fails, LASer first ignores returns hidden inside the building. It then rebuilds the roof on a regular grid, one closed solid per connected section. The manifest records the original problem in `detailed_failure` and the method as `Gridded roof section`. Enclosed roof holes up to 40 m² without ground returns are filled as inferred roof. A roof over 150 m² can also count as a building when the classifier is unsure, marked `roof_evidence`.
 
 **Plants.** Leaf clumps sit on scan returns. The trunk, limbs, leaf tufts and unseen underside are inferred. Areas without imagery or scan color take the plant's own measured tone, or a generic green and brown. The manifest reports that share as `inferred_foliage_color`.
@@ -58,6 +62,7 @@ Run an individual report branch to inspect a checkpoint. Increase its revision t
 |---|---|
 | S, V, P | Point group labelled structure, vegetation or street object |
 | L | Area of at least 20 m² supplied as LAS class 6 that never became a structure candidate |
+| O | Thin overhead structure, such as a crane |
 | G, R | Ground or road surface |
 
 Nodes 03–05 list the three largest structure exclusions. Node 05 also shows **rejections.png**, packed in the Blender file, with up to 12 exclusions over their point labels. Cyan outline cells have ground returns within 1 m. Red cells have none, which often explains `no intersection with accepted ground`. The manifest lists all exclusions with stage, position, footprint and available measurements such as `building_score`, `scan_support` or `triangles`. Sections split from one group share a `parent`. In Blender, accepted objects show **LASer trace ID** under Custom Properties. Clusters below 30 returns are only counted in `warnings`.

@@ -116,7 +116,10 @@ class GroundIndex:
         @lru_cache(maxsize=4)
         def load(name):
             with np.load(folder/(name+'.npz')) as data:
-                tri = data['verts'][data['faces']]
+                faces = data['faces']
+                if 'measured' in data:
+                    faces = faces[data['measured']]
+                tri = data['verts'][faces]
             return tri, cKDTree(tri[:, :, :2].mean(axis=1))
 
         self.load = load

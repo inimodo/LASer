@@ -191,8 +191,12 @@ def radial_object(points, kind, grade, step, budget):
     return v, f, uv, stats, None
 
 
-def terrain(points, road, key, tile_size, voxel, budget, structures=None):
-    """One bounded grid per tile. The same vertices meet along road/ground edges."""
+def terrain(points, road, key, tile_size, voxel, budget, structures=None, fill=None):
+    """One bounded grid per tile. The same vertices meet along road/ground edges.
+
+    fill gives inferred heights for gaps. Those faces are marked and cannot support an object.
+    """
+    from ground_fill import MAX_STEP
     from city_quality import components
 
     cells = min(int(np.sqrt(budget/2)), int(np.ceil(tile_size/max(.13, 2*voxel))))
@@ -219,24 +223,42 @@ def terrain(points, road, key, tile_size, voxel, budget, structures=None):
     field = SurfaceField()
     z = np.median(points[near, 2], axis=1)
     estimate = field.fit(points[:, :2], points[:, 2], xy[valid], max(.24, step*1.5))
-    z[valid] += np.clip(estimate-z[valid], -.09, .09)
+    # Without close returns the fit leans towards the median of its own tile,
+    # which would open a crack to the next tile. Keep the local height there.
+    close = d[valid, 0] <= .75*step
+    z[valid] += np.where(close, np.clip(estimate-z[valid], -.09, .09), 0)
     valid |= apron
+    inferred = np.zeros(len(xy), bool)
+    if fill is not None:
+        gap = np.flatnonzero(~valid)
+        height = fill(xy[gap])
+        found = np.isfinite(height)
+        z[gap[found]] = height[found]
+        inferred[gap[found]] = True
     v = np.c_[xy, z]
     a = np.arange(len(xy)).reshape(cells+1, cells+1)[:-1, :-1].ravel()
     b = a+cells+1
     faces = np.vstack((np.c_[a, b, b+1], np.c_[a, b+1, a+1]))
-    faces = faces[valid[faces].all(axis=1) & (np.ptp(z[faces], axis=1) < max(.28, step))]
+    rise = np.ptp(z[faces], axis=1)
+    measured = valid[faces].all(axis=1) & (rise < max(.28, step))
+    keep = measured
+    if fill is not None:
+        keep = measured | ((valid | inferred)[faces].all(axis=1) & (rise < max(MAX_STEP, step)))
+    faces, measured = faces[keep], measured[keep]
     street = road[near[faces, 0]].sum(axis=1) >= 2
     for kind, selected in [('road', street), ('ground', ~street)]:
-        f = faces[selected]
+        f, known = faces[selected], measured[selected]
         if not len(f):
             continue
         _, ix = components(f)
         groups = np.bincount(ix)
         for segment in np.flatnonzero(groups >= max(12, 3./step**2)):
+            if not known[ix == segment].any():
+                continue
             used, inv = np.unique(f[ix == segment], return_inverse=True)
             support = np.unique(near[used])
             stats = dict(inferred_apron_vertices=int(apron[used].sum()),
                          surface_units=field.units, learned_samples=field.observations,
-                         surface_spacing_m=round(step, 4))
+                         inferred_ground_m2=round(float((~known[ix == segment]).sum()*step**2/2), 2),
+                         measured_faces=known[ix == segment], surface_spacing_m=round(step, 4))
             yield kind, v[used], inv.reshape(-1, 3), _extent(xy[used]), stats, support
