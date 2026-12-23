@@ -119,6 +119,45 @@ class TestBlenderAPI(unittest.TestCase):
                 blender_export.main('recover', legacy, safe, 1)
             bpy.ops.wm.read_factory_settings(use_empty=True)
 
+    def test_surface_materials_share_groups_and_survive_recovery(self):
+        import bpy
+        import blender_export
+        from surface_materials import assign
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            verts = np.array([[0, 0, 0], [4, 0, 0], [4, 0, 3], [0, 0, 3], [4, 4, 5], [0, 4, 5.]])
+            faces = np.array([[0, 1, 2], [0, 2, 3], [3, 2, 4], [3, 4, 5]])
+            uv = verts[:, :2]/4
+            with tempfile.TemporaryDirectory(dir=out) as spool, \
+                    patch('scene_export.find_blender', return_value='bpy'), \
+                    patch('scene_export.run_blender', side_effect=lambda _, *args: blender_export.main(*args)), \
+                    SceneExporter(out, Path(spool)) as writer:
+                for i, color in enumerate(('gray', 'silver')):
+                    image = Image.new('RGB', (256, 256), color)
+                    writer.add(out/f'building_{i+1:05}', verts+[9*i, 0, 0], faces, uv, image,
+                               surface=assign(verts, faces, uv, image, 'building'))
+                writer.finish()
+            blender_export.main('recover', out/'scene.blend', out/'safe.blend', 1)
+            for name in ('scene.blend', 'safe.blend'):
+                bpy.ops.wm.open_mainfile(filepath=str(out/name), load_ui=True, use_scripts=False)
+                self.assertEqual({g.name for g in bpy.data.node_groups}, {'LASer plaster', 'LASer roof sheet'})
+                self.assertTrue(all(i.packed_file for i in bpy.data.images if i.type == 'IMAGE'))
+                self.assertEqual(len([i for i in bpy.data.images if i.packed_file]), 6)
+                for obj in bpy.context.scene.objects:
+                    mesh = obj.data
+                    self.assertEqual([p.material_index for p in mesh.polygons], [0, 0, 1, 1])
+                    self.assertEqual(mesh.uv_layers.active.name, 'UVMap')
+                    self.assertIn('LASer detail', mesh.uv_layers)
+                    for material in mesh.materials:
+                        nodes = material.node_tree.nodes
+                        shader = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+                        for socket in ('Base Color', 'Roughness', 'Normal'):
+                            self.assertEqual(shader.inputs[socket].links[0].from_node.type, 'GROUP')
+                        self.assertEqual(nodes.active.type, 'TEX_IMAGE')
+                        self.assertTrue(nodes.active.image.packed_file)
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+
     def test_mixed_budget_and_shared_image_match_manifest(self):
         import bpy
         import blender_export

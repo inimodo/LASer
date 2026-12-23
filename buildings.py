@@ -5,7 +5,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, Delaunay, QhullError, cKDTree
 
 from campus_core import cpu_threads
-from facades import below_eaves, fit_walls
+from facades import _runs, below_eaves, fit_walls
 
 
 def _roof_samples(points, voxel, guided, *, dense=False):
@@ -22,7 +22,229 @@ def _roof_samples(points, voxel, guided, *, dense=False):
     d, near = cKDTree(roof[:, :2]).query(roof[:, :2], k=9, workers=cpu_threads())
     median = np.median(roof[near[:, 1:], 2], axis=1)
     keep = abs(roof[:, 2]-median) < np.maximum(1., 1.5*d[:, 4])
+    # Lower a needle instead of leaving a hole that could split a narrow roof.
+    needles = _needles(roof, d[:, 1])
+    roof[needles, 2] = median[needles]
+    keep |= needles
     return roof[keep] if keep.sum() >= 10 else None
+
+
+def _needles(roof, spacing):
+    """Mark antennas and strays. A chimney or dormer has several returns at its height."""
+    tree = cKDTree(roof[:, :2])
+    d, near = tree.query(roof[:, :2], k=min(len(roof), 24), workers=cpu_threads())
+    z = np.where(d < 1.5, roof[near, 2], np.nan)
+    high = np.flatnonzero(roof[:, 2]-np.nanmedian(z, axis=1) > .5)
+    level = (d[high] < .9) & (abs(roof[near[high], 2]-roof[high, 2, None]) < .4)
+    # The needed number of returns covers about 0.12 square metres.
+    needed = np.clip(np.ceil(.12/np.median(spacing)**2), 3, 8)
+    result = np.zeros(len(roof), bool)
+    result[high[level.sum(axis=1) < needed]] = True
+    return result
+
+
+def _rings(edges):
+    """Follow a directed boundary. Outer rings turn left, holes turn right."""
+    following = dict(edges.tolist())
+    rings = []
+    while following:
+        first, vertex = following.popitem()
+        ring = [first]
+        while vertex != first:
+            ring.append(vertex)
+            vertex = following.pop(vertex)
+        rings.append(np.array(ring))
+    return rings
+
+
+def _cross(a, b):
+    return a[..., 0]*b[..., 1]-a[..., 1]*b[..., 0]
+
+
+def _ears(xy):
+    """Triangulate one counterclockwise polygon. Return None if it folds over itself."""
+    left = list(range(len(xy)))
+    triangles = []
+    while len(left) > 3:
+        for k in range(len(left)):
+            i, j, m = left[k-1], left[k], left[(k+1) % len(left)]
+            a, b, c = xy[[i, j, m]]
+            if _cross(b-a, c-b) <= 1.e-6:
+                continue
+            p = xy[[q for q in left if q not in (i, j, m)]]
+            inside = (_cross(b-a, p-a) >= 0) & (_cross(c-b, p-b) >= 0) & (_cross(a-c, p-c) >= 0)
+            if not inside.any():
+                triangles.append((i, j, m))
+                left.pop(k)
+                break
+        else:
+            return None
+    if _cross(xy[left[1]]-xy[left[0]], xy[left[2]]-xy[left[1]]) <= 1.e-6:
+        return None
+    return np.array([*triangles, left])
+
+
+def close_dropouts(roof, faces, ground, limit=12.):
+    """Close small roof holes without ground returns. They would become shafts to the floor."""
+    boundary = _perimeter(faces)
+    if len(np.unique(boundary[:, 0])) != len(boundary):
+        return faces, 0.
+    tree = cKDTree(ground[:, :2]) if len(ground) else None
+    added, total = [], 0.
+    for ring in _rings(boundary):
+        ring = ring[::-1]
+        xy = roof[ring, :2]
+        area = .5*_cross(xy, np.roll(xy, -1, axis=0)).sum()
+        if not 0 < area <= limit or len(ring) > 200:
+            continue
+        triangles = _ears(xy)
+        if triangles is None:
+            continue
+        if tree is not None:
+            center = xy.mean(axis=0)
+            near = ground[tree.query_ball_point(center, np.linalg.norm(xy-center, axis=1).max()), :2]
+            a, b, c = np.moveaxis(xy[triangles], 1, 0)
+            p = near[:, None]
+            inside = (_cross(b-a, p-a) > 0) & (_cross(c-b, p-b) > 0) & (_cross(a-c, p-c) > 0)
+            if inside.any(axis=1).sum() >= 2:
+                continue
+        added.append(ring[triangles])
+        total += area
+    return np.vstack((faces, *added)) if added else faces, float(total)
+
+
+def _crossing(xy, edges):
+    """Return the ends of outline edges that cross another edge."""
+    a, b = xy[edges[:, 0]], xy[edges[:, 1]]
+    reach = np.linalg.norm(b-a, axis=1).max()
+    pairs = cKDTree((a+b)/2).query_pairs(reach, output_type='ndarray')
+    i, j = pairs.T
+    apart = (edges[i][:, :, None] != edges[j][:, None]).all(axis=(1, 2))
+    i, j = i[apart], j[apart]
+    hit = ((_cross(b[i]-a[i], a[j]-a[i])*_cross(b[i]-a[i], b[j]-a[i]) < 0)
+           & (_cross(b[j]-a[j], a[i]-a[j])*_cross(b[j]-a[j], b[i]-a[j]) < 0))
+    return np.unique(edges[np.r_[i[hit], j[hit]]])
+
+
+def _eave(along, z, reach=1.5):
+    """Robust height along one edge. Follow the pitch of a gable and ignore hanging returns."""
+    result = z.copy()
+    for i, at in enumerate(along):
+        near = np.flatnonzero(abs(along-at) <= reach)
+        if len(near) < 4:
+            continue
+        s, h = along[near]-at, z[near]
+        ds, dh = s[:, None]-s, h[:, None]-h
+        apart = ds > .3
+        slope = np.median(dh[apart]/ds[apart]) if apart.any() else 0.
+        result[i] = np.percentile(h-slope*s, 60)
+    return result
+
+
+def straighten_outline(roof, faces, tolerance):
+    """Move a sampled outline onto straight edges. Return how many vertices moved.
+
+    The roof edge, every wall row and the floor share this outline, so its
+    jitter would otherwise run down the full height of a wall.
+    """
+    boundary = _perimeter(faces)
+    perimeter, ids = np.unique(boundary.ravel(), return_inverse=True)
+    if len(perimeter) != len(boundary):
+        return 0
+    edges = ids.reshape(-1, 2)
+    rim = roof[perimeter]
+    xy = rim[:, :2]
+    runs = [(row, along) for row, along, _ in _runs(xy, edges, tolerance, np.zeros(len(rim), int))]
+    lengths = np.array([np.linalg.norm(xy[row[-1]]-xy[row[0]]) for row, _ in runs])
+    # The main direction of the building, as a length-weighted mean modulo 90 degrees.
+    delta = np.array([xy[row[-1]]-xy[row[0]] for row, _ in runs]).reshape(-1, 2)
+    turn = np.exp(4j*np.arctan2(delta[:, 1], delta[:, 0]))
+    main = np.angle((turn*lengths**2).sum())/4 if len(runs) else 0.
+    target = rim.copy()
+    lines, starts, ends = {}, {}, {}
+    for n, (row, along) in enumerate(runs):
+        starts[row[0]], ends[row[-1]] = n, n
+        if len(row) < 4 or lengths[n] < 1.:
+            continue
+        p = xy[row]
+        chord = (p[-1]-p[0])/lengths[n]
+        # A corner return is often cut short. Fit the edge from its interior.
+        inner = p[1:-1]
+        center = inner.mean(axis=0)
+        axis = np.linalg.svd(inner-center, full_matrices=False)[2][0]
+        axis = axis*np.sign(axis @ chord)
+        if axis @ chord < .97:
+            axis = chord
+        angle = np.arctan2(axis[1], axis[0])
+        away = (angle-main+np.pi/4) % (np.pi/2)-np.pi/4
+        if abs(away) < .14 and abs(np.sin(away))*lengths[n]/2 < .25:
+            axis = np.array([np.cos(angle-away), np.sin(angle-away)])
+        normal = np.array([axis[1], -axis[0]])
+        # Returns stop short of the true eave, so prefer the outer half.
+        center = center+np.percentile((inner-center) @ normal, 65)*normal
+        lines[n] = center, axis
+        target[row[1:-1], :2] = center+((inner-center) @ axis)[:, None]*axis
+        # Follow the pitch of a gable and drop single returns from the wall below.
+        target[row[1:-1], 2] = _eave(along, rim[row, 2])[1:-1]
+
+    def meet(first, second):
+        (p, a), (q, b) = lines[first], lines[second]
+        cross = _cross(a, b)
+        return p+a*(_cross(q-p, b)/cross) if abs(cross) > .5 else None
+
+    def project(point, n):
+        center, axis = lines[n]
+        return center+((point-center) @ axis)*axis
+
+    settled = np.zeros(len(rim), bool)
+    for n, (row, _) in enumerate(runs):
+        # A sampled corner is often cut off. Restore it between two long edges.
+        before, after = ends.get(row[0]), starts.get(row[-1])
+        if lengths[n] > 1.6 or before not in lines or after not in lines:
+            continue
+        if before == after or min(lengths[before], lengths[after]) < 2.5:
+            continue
+        corner = meet(before, after)
+        if corner is None or np.linalg.norm(corner-xy[row], axis=1).min() > .9:
+            continue
+        middle = np.linalg.norm(corner-xy[row], axis=1).argmin()
+        for k, vertex in enumerate(row):
+            target[vertex, :2] = corner if k == middle else project(xy[vertex], before if k < middle else after)
+        settled[row] = True
+    for vertex, after in starts.items():
+        before = ends.get(vertex)
+        if settled[vertex]:
+            continue
+        found = [n for n in (before, after) if n in lines]
+        if not found:
+            continue
+        corner = meet(*found) if len(found) == 2 else None
+        if corner is None or np.linalg.norm(corner-xy[vertex]) > 1.5*tolerance:
+            corner = np.mean([project(xy[vertex], n) for n in found], axis=0)
+        if np.linalg.norm(corner-xy[vertex]) <= 1.5*tolerance:
+            target[vertex, :2] = corner
+    roof[perimeter] = target
+    # A folded triangle or crossed edge is worse than a small notch. Restore those places.
+    restored = np.zeros(len(rim), bool)
+    index = np.full(len(roof), -1)
+    index[perimeter] = np.arange(len(perimeter))
+    while True:
+        a, b, c = np.moveaxis(roof[faces, :2], 1, 0)
+        bad = index[faces[_cross(b-a, c-a) < 2.e-4]].ravel()
+        bad = np.union1d(bad[bad >= 0], _crossing(roof[perimeter, :2], edges))
+        bad = bad[~restored[bad]]
+        if not len(bad):
+            break
+        roof[perimeter[bad]] = rim[bad]
+        restored[bad] = True
+    # The first roof row can also hang down the wall. Lift it to its own eave.
+    inner = np.setdiff1d(np.unique(faces), perimeter)
+    if len(inner):
+        d, near = cKDTree(roof[perimeter, :2]).query(roof[inner, :2])
+        drop = roof[perimeter[near], 2]-roof[inner, 2]
+        hanging = (d < .8) & (drop > .25) & (drop < 2.)
+        roof[inner[hanging], 2] += drop[hanging]
+    return int((~restored & (np.linalg.norm(target-rim, axis=1) > .01)).sum())
 
 
 def _roof_triangles(roof, voxel, *, guided, ground):
@@ -282,6 +504,11 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
         if result is None:
             return None
         roof, faces, area, roof_stats, regular = result
+    if field is not None:
+        faces, closed = close_dropouts(roof, faces, ground)
+        area += closed
+        roof_stats['roof_gap_fill_m2'] = round(roof_stats['roof_gap_fill_m2']+closed, 3)
+        roof_stats['straightened_vertices'] = straighten_outline(roof, faces, max(.4, 1.2*roof_stats['roof_grid_m']))
     roof_data = roof.copy() if field is not None else None
     sides = points[facade_mask(points, roof)] if guided else ()
     if guided and infer_windows and len(ground) >= 6:
@@ -309,7 +536,8 @@ def building_shell(points, ground, voxel, *, guided=True, max_gap=.7, budget=400
     if not nearby.all():
         close = cKDTree(rim[nearby, :2]).query(rim[~nearby, :2])[1]
         elevation[~nearby] = elevation[nearby][close]
-    if np.median(rim[:, 2]-elevation) < 1.5:
+    # On a slope one side of a low building can meet the ground.
+    if np.percentile(rim[:, 2]-elevation, 70 if field is not None else 50) < 1.5:
         return None
     base_z = np.minimum(elevation - .08, rim[:, 2] - .05)
     edges = ids.reshape(-1, 2)

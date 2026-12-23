@@ -1,5 +1,6 @@
 """Fit one continuous, outward-facing wall to a roof ring and side returns."""
 import numpy as np
+from scipy import ndimage as nd
 from scipy.spatial import cKDTree
 
 from campus_core import cpu_threads
@@ -178,6 +179,16 @@ def _denoise(fitted):
     return np.divide(total, count, out=fitted, where=count > 0)
 
 
+def _continuous(hits, cell_area, minimum=1.5):
+    """Keep relief where returns cover a coherent patch in m2. A few hits only leave dents."""
+    filled = nd.binary_closing(np.pad(hits, 2), np.ones((3, 3)))[2:-2, 2:-2]
+    solid = nd.binary_opening(filled, np.ones((3, 3)))
+    regions, _ = nd.label(solid)
+    area = np.bincount(regions.ravel(), np.broadcast_to(cell_area, hits.shape).ravel())
+    area[0] = 0
+    return hits & (area >= minimum)[regions]
+
+
 def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=None, windows=None, *, field=None):
     """Return successive rings from eave to ground, retaining one shared seam.
 
@@ -250,6 +261,11 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
         if refinement is not None:
             fitted = refinement.apply(fitted)
         fitted = _denoise(fitted)
+        if field is not None:
+            spread = np.gradient(along)[1:-1]*height[interior]/rows
+            measured = _continuous(hits, spread)
+        else:
+            measured = hits
         sample_count += len(samples)
         supported[:, interior] = hits
         # Extend a consistent setback through small blind spots. Sparse rows
@@ -258,7 +274,7 @@ def fit_walls(points, rim, edges, base_z, voxel, max_gap, budget, refinement=Non
         strong = hits.mean(axis=0) >= .5
         if strong.any():
             baseline[strong] = np.nanmedian(fitted[:, strong], axis=0)
-        fitted = np.where(hits, fitted, baseline)
+        fitted = np.where(measured, fitted, baseline)
         room = .8*np.minimum(along[1:-1], along[-1]-along[1:-1])
         grid[:, interior, :2] += np.clip(fitted, -room, room)[:, :, None]*normal
     if windows is not None:

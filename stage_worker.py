@@ -512,7 +512,8 @@ def bake_batch(args, work, info, atlas, preview=True):
                 image, stats = bake_texture(geometry(args.mesh_folder, name), *support, origin,
                                             size, projector, xyz, ortho, max(info['max_gap'], info['voxel'] * 4),
                                             rasterizer=atlas, facade=facade, windows=asset.get('window_layout'),
-                                            neutral_uv=asset.get('neutral_uv'), foliage=asset.get('foliage'))
+                                            neutral_uv=asset.get('neutral_uv'), foliage=asset.get('foliage'),
+                                            plain_walls=asset.get('checked', False))
                 target['atlas_device'] = atlas.name
                 image.save(work / (name + '.png'))
                 if preview and i == 1 and level == 0:
@@ -589,7 +590,13 @@ def export(args, work):
                     from city_categories import collection_path
                     asset['collections'] = collection_path(asset['class'], mesh[0], asset)
                 with Image.open(Path(args.bake_folder) / (name + '.png')) as image:
-                    writer.add(out / name, *mesh, image, metadata=asset)
+                    surface = None
+                    if asset.get('checked'):
+                        from surface_materials import assign
+                        surface = assign(*mesh, image, asset['class'])
+                        if surface:
+                            asset['inferred_materials_m2'] = surface[3]
+                    writer.add(out / name, *mesh, image, metadata=asset, surface=surface)
                 progress(i, len(info['assets']), f'Exported {name}')
             info.update(blend_from_local_xyz=['x', 'y', 'z'], scenes={'blend': 'scene.blend'},
                         blend_object_pivots='Bottom center for solids. World placement preserved.')

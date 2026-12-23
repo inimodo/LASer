@@ -160,13 +160,15 @@ ATLAS_BAND_PIXELS = 2 * 1024**2
 
 def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_size, projector,
                  photo_support, ortho=None, ortho_tolerance=.7, *, rasterizer=None, facade=None, windows=None,
-                 neutral_uv=None, foliage=None):
+                 neutral_uv=None, foliage=None, plain_walls=False):
     from scipy.ndimage import distance_transform_edt
     from PIL import Image
     from acceleration import ColorLookup, TextureRasterizer
 
     if rasterizer is None:
         rasterizer = TextureRasterizer('CPU')
+    wall_tone, wall_points = np.array([.72, .69, .64]), None
+    unseen_walls = 0
     valid = np.zeros((texture_size, texture_size), bool)
     img = np.zeros((*valid.shape, 3), np.uint8)
     available = support_valid.astype(bool)
@@ -178,6 +180,9 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
         if facade is not None and (available & facade).any():
             wall = available & facade
             sources.append((True, ColorLookup(support[wall], rasterizer), support_rgb[wall], .75))
+            wall_points = support[wall]
+            if wall.sum() >= 30:
+                wall_tone = np.median(support_rgb[wall], axis=0)
 
     # Camera selection must stay fixed across bands of the same object.
     if projector is not None:
@@ -219,6 +224,11 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
             hit = idx >= 0
             selected = targets[hit]
             colors[selected] = rgb[idx[hit]]
+            if is_wall and plain_walls:
+                # Fade measured spots into the tone of the wall. They no longer end as hard discs.
+                away = np.linalg.norm(flat[selected]-wall_points[idx[hit]], axis=1)
+                share = np.clip((distance-away)/(.6*distance), 0, 1)[:, None]
+                colors[selected] = share*colors[selected]+(1-share)*wall_tone
             colored[selected] = True
         if ortho is not None:
             colors, covered = ortho.colors(flat, normals, photo_support, origin, colors, ortho_tolerance)
@@ -235,6 +245,11 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
             leaf_tone, filled = shade(flat, colors, colored, foliage, leaf_tone)
             inferred += filled
             colored[:] = True
+        if plain_walls and facade is not None and available.any():
+            unseen = walls & ~colored
+            colors[unseen] = wall_tone
+            colored |= unseen
+            unseen_walls += np.count_nonzero(unseen)
         neutral += len(flat)-np.count_nonzero(colored)
         img[band][mask] = (np.clip(colors, 0, 1)*255+.5).astype(np.uint8)
 
@@ -249,6 +264,7 @@ def bake_texture(geometry, support, support_rgb, support_valid, origin, texture_
                                       photo_coverage=photo_hits/total, orthophoto_coverage=ortho_hits/total,
                                       texture_size=texture_size, neutral_coverage=neutral/total,
                                       inferred_foliage_color=inferred/total,
+                                      inferred_wall_color=unseen_walls/total,
                                       inferred_window_coverage=window_hits/total,
                                       cuda_color_texels=sum(tree.cuda_hits for _, tree, _, _ in sources))
 

@@ -62,7 +62,14 @@ class TestProject(unittest.TestCase):
             house, = [a for a in data['assets'] if a['class'] == 'building']
             self.assertTrue(house['inferred_walls'])
             self.assertGreaterEqual(len(house['source_tiles']), 2)
-            self.assertGreater(house['neutral_coverage'], .2)
+            if city:
+                # Only the floor stays gray. Walls get a plain tone and are listed as inferred.
+                self.assertGreater(house['neutral_coverage'], 0)
+                self.assertGreater(house['inferred_wall_color'], .2)
+                self.assertTrue(np.all(scene.textures[house['name']][:, :, :3] == [184, 176, 163], axis=2).any())
+            else:
+                self.assertGreater(house['neutral_coverage'], .2)
+                self.assertEqual(house['inferred_wall_color'], 0)
             self.assertGreater(house['orthophoto_coverage'], .1)
             mesh = scene.geometry[house['name']]
             texture = scene.textures[house['name']][:, :, :3]

@@ -14,12 +14,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blend_budget import building_image, describe, fit, image_limit, texture_plan, record_textures
 
 
+DETAIL_UV = 'LASer detail'
+
+
 def create_object(scene, groups, name, geometry, material, semantic=None, collections=None):
     """Import one indexed Z-up mesh at a time, keeping each object's pivot local."""
     with np.load(geometry, allow_pickle=False) as arrays:
         vertices = np.ascontiguousarray(arrays['verts'], dtype=np.float32)
         indices = np.ascontiguousarray(arrays['faces'], dtype=np.int32).ravel()
         uvs = np.ascontiguousarray(arrays['uv'], dtype=np.float32)
+        detail = arrays['detail_uv'].ravel() if 'detail_uv' in arrays else None
+        slots = arrays['slots'].astype(np.int32) if 'slots' in arrays else None
     group = {'building': 'Buildings', 'tree': 'Trees', 'prop': 'Props'}.get(name.split('_')[0])
     loop_uv = uvs[indices]
     if semantic:
@@ -57,14 +62,70 @@ def create_object(scene, groups, name, geometry, material, semantic=None, collec
     mesh.update(calc_edges=True)
     layer = mesh.uv_layers.new(name='UVMap', do_init=False)
     layer.uv.foreach_set('vector', loop_uv.ravel())
-    mesh.materials.append(material)
+    if detail is not None:
+        extra = mesh.uv_layers.new(name=DETAIL_UV, do_init=False)
+        extra.uv.foreach_set('vector', detail)
+        mesh.uv_layers.active = mesh.uv_layers['UVMap']
+        mesh.uv_layers['UVMap'].active_render = True
+    for entry in material if isinstance(material, list) else [material]:
+        mesh.materials.append(entry)
+    if slots is not None:
+        mesh.polygons.foreach_set('material_index', slots)
     obj = bpy.data.objects.new(name, mesh)
     obj.location = pivot
     parent.objects.link(obj)
     return obj
 
 
-def create_material(name, image):
+def surface_group(kind, folder):
+    """One shared node group per material kind. An edit applies to the whole scene."""
+    name = f'LASer {kind.replace("_", " ")}'
+    group = bpy.data.node_groups.get(name)
+    if group:
+        return group
+    group = bpy.data.node_groups.new(name, 'ShaderNodeTree')
+    group.interface.new_socket('Color', in_out='INPUT', socket_type='NodeSocketColor')
+    for socket, kind_of in (('Color', 'Color'), ('Roughness', 'Float'), ('Normal', 'Vector')):
+        group.interface.new_socket(socket, in_out='OUTPUT', socket_type='NodeSocket'+kind_of)
+    nodes, links = group.nodes, group.links
+
+    def node(kind_of, x, y):
+        made = nodes.new(kind_of)
+        made.location = x, y
+        return made
+
+    source, target = node('NodeGroupInput', -500, 300), node('NodeGroupOutput', 500, 0)
+    coordinates = node('ShaderNodeUVMap', -800, 0)
+    coordinates.uv_map = DETAIL_UV
+    pictures = []
+    for part, y in (('detail', 0), ('normal', -300)):
+        picture = node('ShaderNodeTexImage', -500, y)
+        picture.image = bpy.data.images.load(str(folder/f'{kind}_{part}.png'))
+        picture.image.colorspace_settings.name = 'Non-Color'
+        picture.image.alpha_mode = 'CHANNEL_PACKED'
+        picture.image.pack()
+        picture.image.filepath_raw = f'//{kind}_{part}.png'
+        links.new(coordinates.outputs['UV'], picture.inputs['Vector'])
+        pictures.append(picture)
+    # The detail stores half the color factor, so mid gray leaves the atlas unchanged.
+    double = node('ShaderNodeVectorMath', -150, 0)
+    double.operation = 'SCALE'
+    double.inputs['Scale'].default_value = 2.
+    product = node('ShaderNodeVectorMath', 100, 200)
+    product.operation = 'MULTIPLY'
+    normal = node('ShaderNodeNormalMap', 100, -300)
+    normal.uv_map = DETAIL_UV
+    links.new(pictures[0].outputs['Color'], double.inputs[0])
+    links.new(source.outputs['Color'], product.inputs[0])
+    links.new(double.outputs[0], product.inputs[1])
+    links.new(product.outputs[0], target.inputs['Color'])
+    links.new(pictures[0].outputs['Alpha'], target.inputs['Roughness'])
+    links.new(pictures[1].outputs['Color'], normal.inputs['Color'])
+    links.new(normal.outputs['Normal'], target.inputs['Normal'])
+    return group
+
+
+def create_material(name, image, detail=None):
     material = bpy.data.materials.new(name)
     if bpy.app.version < (5, 0, 0):
         material.use_nodes = True
@@ -75,7 +136,18 @@ def create_material(name, image):
     texture.location = (surface.location.x - 340, surface.location.y)
     texture.image = image
     nodes.active = texture
-    material.node_tree.links.new(texture.outputs['Color'], surface.inputs['Base Color'])
+    links = material.node_tree.links
+    if detail is None:
+        links.new(texture.outputs['Color'], surface.inputs['Base Color'])
+        return material
+    texture.location.x -= 220
+    group = nodes.new('ShaderNodeGroup')
+    group.node_tree = detail
+    group.location = (surface.location.x - 220, surface.location.y)
+    links.new(texture.outputs['Color'], group.inputs['Color'])
+    nodes.active = texture
+    for output, socket in (('Color', 'Base Color'), ('Roughness', 'Roughness'), ('Normal', 'Normal')):
+        links.new(group.outputs[output], surface.inputs[socket])
     return material
 
 
@@ -165,7 +237,8 @@ def build(source, budget):
         objects = []
         for asset in row['objects']:
             name = asset['name']
-            mat = create_material(name, image)
+            mat = [create_material(f'{name} {kind.replace("_", " ")}', image, surface_group(kind, source.parent))
+                   for kind in asset.get('surfaces', ())] or create_material(name, image)
             obj = create_object(scene, groups, name, source.parent / asset['geometry'], mat,
                                 asset.get('semantic_class'), asset.get('collections'))
             if 'collections' in asset:

@@ -33,9 +33,17 @@ Benchmark: 24 dense urban FRACTAL test patches of 50 × 50 m, labels hidden, not
 | Building models mostly outside references | 20 / 90 | 4 / 86 |
 | High vegetation area modelled | 37.8% | 71.2% |
 
-These patches are French towns, partly from regions the network was trained on. Large blocks exceed their size. Wall error was not measured.
+These patches are French towns, partly from regions the network was trained on. Large blocks exceed their size. Walls are covered below.
 
-With a synthetic lattice crane added to each patch, the previous code produced 32 false objects at crane height. `overhead.py` now leaves none and 77 buildings are recovered, against 76 before. Without a crane the table is unchanged. `ground_fill.py` closed the ground on three measured patches, where 43 to 112 m² outside buildings was open. Height steps between terrain tiles at the rim of a gap fell from at most 12 cm to 2 cm on a synthetic slope. None of this has run on Graz.
+With a synthetic lattice crane added to each patch, the previous code produced 32 false objects at crane height. `overhead.py` now leaves none and 77 buildings are recovered, against 76 before. Without a crane the table is unchanged. `ground_fill.py` closed the ground on three measured patches, where 43 to 112 m² outside buildings was open. Height steps between terrain tiles at the rim of a gap fell from at most 12 cm to 2 cm on a synthetic slope. The user's Graz run confirms that the crane slab is gone. Flat raised areas of 80 and 119 m² are still rejected.
+
+## Walls and materials
+
+City walls now follow straightened outlines, and small roof holes no longer become shafts. On 39 real FRACTAL buildings the outline turns 29 instead of 49 degrees per metre. Median distance from returns to the model stays at 8.5 cm. Returns further than 25 cm away rose from 11.0% to 12.2%, partly because small relief patches are now flat. The table above is unchanged. Only about 6% of that wall area has returns.
+
+`surface_materials.py` adds locally generated plaster, roof, asphalt and grass detail as shared Blender node groups. Kinds are guesses. A real patch was built, reopened and rendered in Blender 5.3.1. This has not run on Graz. Chimneys still look like cones.
+
+Next: photos taken before construction for real facades, windows, then inferred facades marked as such. Google Street View is excluded by its terms.
 
 ## Graz baseline
 
@@ -46,13 +54,10 @@ With a synthetic lattice crane added to each patch, the previous code produced 3
 
 ## Verification
 
-- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 123 tests now run. Without the weights 116 pass and seven skip. The two tests needing weights pass with them installed. The three Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
-- Before rejection tracing, CPython 3.15.3 on Linux ran 99 tests with 96 passes and three Blender-only skips. All three passed separately with Blender 5.3.1. Tests include CPU processes exercising the two-device bake queue and orthophoto merge, plus weighted assignment and nested CPU limits.
+- Rejection tracing ran on Linux with CPython 3.13, since 3.15.3 was unavailable. All 132 tests now run. Without the weights 124 pass and eight skip. The two tests needing weights pass with them installed. The four Blender API tests passed separately with Blender 5.3.1. On two synthetic scenes the accepted meshes, support samples and metadata, apart from the new trace fields, matched the previous code exactly. A synthetic roof without nearby ground and a class 6 block labelled as vegetation were each traced to the correct stage. Blender reopened the City scene with the packed overlay and matching IDs. Windows CI has not run on this change.
 - ComfyUI 0.49 ran both API graphs on CPU. The synthetic aerial street reopened with nine closed objects, one road and two terrain sections. The moving ROS1 example reopened with a street facade, terrain and a pose log. Both ran without orthophotos. Reopen checks verified the nested collections, packed textures, embedded reports and single-file output.
-- A generated 94 m hall with a raised central roof, recessed window rows and vegetation labels on the walls reproduced the old triangle-limit exclusion. The revised pipeline reassigned 164,983 returns and retained a single building across 12 contributing tiles. Blender 5.3.1 reopened and rendered both Detailed (479,072 building triangles) and Maximum (898,044). Both buildings passed manifold and connectivity checks. Blender confirmed 4096 px and 8192 px packed maps respectively. This is a controlled regression case.
-- A 640,510-point [public AHN3 crop](https://github.com/tudelft3d/3dfier/tree/master/example_data/ahn3) ran through the Detailed validation stage over 56 tiles. It accepted 42 buildings, 312 other solids and 132 ground sections. Of 204,014 building support returns, 198,881 matched source class 6. The prior run accepted 43 buildings with 198,586 class 6 matches. Class codes informed both runs. These figures describe retention. Independent accuracy needs separate labels. Mean measured facade coverage was only 0.6%.
-- Two CPU Warp processes exercised the public crop bake at a 1024 px texture cap. Blender 5.3.1 reopened and rendered 486 objects with 20,142,965 triangles matching the report. All 354 solids passed Blender checks for manifold edges, consistent winding, manifold vertices and positive volume.
 - [Windows Server 2025 CI](https://github.com/inimodo/LASer/actions/runs/50618733681) passed isolated installation, worker and ComfyUI bridge tests, Blender API and recovery tests, and both launcher runs from outside the repository. Blender 5.3.1 via its Python module reopened both scenes and verified packed content, object paths, hierarchy and report metadata.
+- [Earlier validation](docs/validation.md) covers the large hall, the public AHN3 crop and two-process baking.
 
 ## Remaining checks
 

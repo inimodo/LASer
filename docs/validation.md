@@ -1,0 +1,8 @@
+# Earlier validation
+
+Moved from PROGRESS.md. These runs predate the current code.
+
+- Before rejection tracing, CPython 3.15.3 on Linux ran 99 tests with 96 passes and three Blender-only skips. All three passed separately with Blender 5.3.1. Tests include CPU processes exercising the two-device bake queue and orthophoto merge, plus weighted assignment and nested CPU limits.
+- A generated 94 m hall with a raised central roof, recessed window rows and vegetation labels on the walls reproduced the old triangle-limit exclusion. The revised pipeline reassigned 164,983 returns and retained a single building across 12 contributing tiles. Blender 5.3.1 reopened and rendered both Detailed (479,072 building triangles) and Maximum (898,044). Both buildings passed manifold and connectivity checks. Blender confirmed 4096 px and 8192 px packed maps respectively. This is a controlled regression case.
+- A 640,510-point [public AHN3 crop](https://github.com/tudelft3d/3dfier/tree/master/example_data/ahn3) ran through the Detailed validation stage over 56 tiles. It accepted 42 buildings, 312 other solids and 132 ground sections. Of 204,014 building support returns, 198,881 matched source class 6. The prior run accepted 43 buildings with 198,586 class 6 matches. Class codes informed both runs. These figures describe retention. Independent accuracy needs separate labels. Mean measured facade coverage was only 0.6%.
+- Two CPU Warp processes exercised the public crop bake at a 1024 px texture cap. Blender 5.3.1 reopened and rendered 486 objects with 20,142,965 triangles matching the report. All 354 solids passed Blender checks for manifold edges, consistent winding, manifold vertices and positive volume.

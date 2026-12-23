@@ -59,7 +59,7 @@ class SceneExporter:
     def __exit__(self, *exc):
         pass  # The caller owns the temporary spool.
 
-    def add(self, base, verts, faces, uv, image, *, metadata=None):
+    def add(self, base, verts, faces, uv, image, *, metadata=None, surface=None):
         name = base.name
         buf = io.BytesIO()
         image.save(buf, format='PNG')
@@ -72,8 +72,17 @@ class SceneExporter:
             (self.spool / filename).write_bytes(png)
             self.blend_images[key] = dict(file=filename, size=image.size, objects=[])
         geometry = f'mesh_{self.blend_objects:06d}.npz'
-        np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv)
+        extra = {}
         record = dict(name=name, geometry=geometry)
+        if surface:
+            from surface_materials import texture
+            record['surfaces'], slots, detail_uv, _ = surface
+            extra = dict(slots=slots, detail_uv=detail_uv)
+            for kind in record['surfaces']:
+                if not (self.spool/f'{kind}_detail.png').exists():
+                    for part, picture in zip(('detail', 'normal'), texture(kind)):
+                        picture.save(self.spool/f'{kind}_{part}.png')
+        np.savez(self.spool / geometry, verts=verts, faces=faces, uv=uv, **extra)
         if metadata:
             if metadata.get('collections'):
                 record['collections'] = metadata['collections']
